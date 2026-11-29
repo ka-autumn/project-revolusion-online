@@ -394,7 +394,7 @@ export function visibleIdsOf(state: DuelState, viewer: Player): ReadonlySet<Card
  * ここだけが「そのできごとが起きた時にどう見えていたか」を決める。後から盤面を読み直す
  * 手立ては無い——見えなくなったカードがどこから来たのかは、いまの盤面には残らない。
  *
- * 戻せるかの判定（`protocol.ts` の `describeChoice`）のうち、見えたカードの判定は、ここの結果を使う。
+ * 戻せるかの判定（`protocol.ts` の `blockerSince`）のうち、見えたカードの判定は、ここの結果を使う。
  * 見えるようになったカードは、見せるできごとか隠すできごとのどちらかが必ず名指しすることに頼っている。
  * どちらも名指しせずに見え方を変更するできごとを追加する時は、戻せるかへの影響を確認する。
  * 山札のシャッフルで戻せなくなるのは、これとは別の条件である。
@@ -438,7 +438,7 @@ export function isLookAtHand(event: DuelEvent): event is LookAtHandEvent {
  * 山札を読んだことである。0 枚なら何も見えていないので含めない。
  *
  * 盤面の見え方は変わらないのに、選ぶ人にだけ新しく見えたものがあるので、戻れるかの判定
- * （`protocol.ts` の `describeChoice`）は、見えるようになったかでは決められず、ここで決める。
+ * （`protocol.ts` の `blockerSince`）は、見えるようになったかでは決められず、ここで決める。
  * 本来見えないものを見せる操作を足す時は、ここに加える。
  */
 export function isRevealingHidden(event: DuelEvent): boolean {

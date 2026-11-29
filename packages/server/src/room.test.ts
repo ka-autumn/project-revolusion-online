@@ -153,7 +153,7 @@ const SHUFFLING_DECKS = deckSource({ ...CARDS, 'TEST-S': SHUFFLING })
 
 /**
  * 山札をシャッフルしてから 2 度選ばせるストラテジー。新しく見えるものは無く、シャッフルだけで
- * 戻れなくなる場面を作る（ADR-0052）。
+ * 戻れなくなる場面を作成する（ADR-0052）。
  */
 const SHUFFLE_THEN_CHOOSING_NAME = 'テスト・部屋の混ぜて選ぶ'
 

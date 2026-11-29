@@ -1,9 +1,9 @@
 import {
   DUEL_FORMATS,
   applyWithAnswers,
-  goBackBlocker,
   checkCardLimits,
   checkDeckForFormat,
+  goBackBlocker,
   hasEnded,
   legalActions,
   passOutcome,
@@ -1406,7 +1406,7 @@ type Rewind = 'ひとつ' | 'すべて'
  * やり直す形なので、行動が終わるまで `duel.state` は動かない。貯めた答えを捨てれば、行動を
  * 始める前と同じ盤面がそこにある。取り消すために巻き戻す仕組みは要らない。
  *
- * 見たものを見なかったことにはできないので、戻せるかどうかは `protocol.ts` の `describeChoice`
+ * 見たものを見なかったことにはできないので、戻せるかどうかは `protocol.ts` の `blockerSince`
  * （`mayGoBack`）が決める。比べる先は、取り消せる人なら行動を始める前の盤面、取り消せない人なら続けて
  * 答え始めた時の盤面である。そこから新しく見えたもの（その後に見えなくなったものも含む）があるか、
  * 相手の手札を見たこと・見せたことと山札を読んだこと（ADR-0041・ADR-0042・ADR-0052）か、
@@ -1425,10 +1425,10 @@ function rewind(rooms: Rooms, participant: ParticipantId, how: Rewind): RoomOutc
   if (pending === undefined) return refuse(rooms, participant, '選ぶところではない')
   if (seatOf(duel, participant) !== pending.player) return refuse(rooms, participant, '選ぶ人ではない')
 
-  // 戻れるか・取り消せるかを決めるのはエンジンである（`protocol.ts` の `describeChoice`）。ここは
-  // それを尋ねて従うだけで、自分では数えない。 画面に載せる値（`WireChoice`）と、ここで断るかどうかが
-  // 食い違わないための形である（#142、ADR-0052）。選択がもう要らないところまで進んでいれば、戻る話に
-  // ならない。
+  // 戻れるか・取り消せるかを決めるのはエンジンである（`protocol.ts` の `applyWithAnswers`。戻れるかの
+  // 中身は `blockerSince`）。ここはそれを尋ねて従うだけで、自分では数えない。画面に載せる値
+  // （`WireChoice`）と、ここで断るかどうかが食い違わないための形である（#142、ADR-0052）。選択が
+  // もう要らないところまで進んでいれば、戻る話にならない。
   const choice = pendingProgress(duel)?.choice
   if (choice === undefined) return refuse(rooms, participant, '選ぶところではない')
 
