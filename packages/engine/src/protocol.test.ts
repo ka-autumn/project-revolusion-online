@@ -13,6 +13,7 @@ import {
   defineUnit,
   drawCards,
   emptyDuelState,
+  goBackBlocker,
   instantiate,
   passPriority,
   perspectiveOf,
@@ -1783,6 +1784,60 @@ describe('戻れるかどうか', () => {
 
       expectChoice(progress)
       expect(progress.choice.mayGoBack).toBe(true)
+    })
+  })
+
+  // ADR-0052・#142。断る理由を選ぶための値で、決定するのは `mayGoBack` と同じエンジンである。
+  describe('戻れない理由', () => {
+    const blockerFor = (effect: (duel: DuelView) => EffectStep<void>) => goBackBlocker(waitingFor(effect), PASS, [])
+
+    it('新しく見えたものがあれば「見た」（ADR-0052・#142）', () => {
+      const blocker = blockerFor(function* (duel) {
+        yield* placeTopOfLibrary('捨札に置く')
+        yield* choose(duel.enemies())
+      })
+
+      expect(blocker).toBe('見た')
+    })
+
+    it('山札をシャッフルしただけなら「シャッフルした」（ADR-0052・#142）', () => {
+      const blocker = blockerFor(function* (duel) {
+        yield* shuffleLibrary()
+        yield* choose(duel.enemies())
+      })
+
+      expect(blocker).toBe('シャッフルした')
+    })
+
+    it('見たこととシャッフルの両方があれば、順番によらず「見た」（ADR-0052・#142）', () => {
+      const seenFirst = blockerFor(function* (duel) {
+        yield* placeTopOfLibrary('捨札に置く')
+        yield* shuffleLibrary()
+        yield* choose(duel.enemies())
+      })
+      const shuffledFirst = blockerFor(function* (duel) {
+        yield* shuffleLibrary()
+        yield* placeTopOfLibrary('捨札に置く')
+        yield* choose(duel.enemies())
+      })
+
+      expect([seenFirst, shuffledFirst]).toEqual(['見た', '見た'])
+    })
+
+    it('戻れる選択には、理由が無い（ADR-0052・#142）', () => {
+      const blocker = blockerFor(function* (duel) {
+        yield* choose(duel.enemies())
+      })
+
+      expect(blocker).toBeUndefined()
+    })
+
+    it('選択を待っていなければ、理由が無い', () => {
+      const blocker = blockerFor(function* () {
+        yield* shuffleLibrary()
+      })
+
+      expect(blocker).toBeUndefined()
     })
   })
 })

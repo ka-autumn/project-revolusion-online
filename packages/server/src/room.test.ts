@@ -152,6 +152,25 @@ const SHUFFLING: Card = defineStrategy({
 const SHUFFLING_DECKS = deckSource({ ...CARDS, 'TEST-S': SHUFFLING })
 
 /**
+ * 山札をシャッフルしてから 2 度選ばせるストラテジー。新しく見えるものは無く、シャッフルだけで
+ * 戻れなくなる場面を作る（ADR-0052）。
+ */
+const SHUFFLE_THEN_CHOOSING_NAME = 'テスト・部屋の混ぜて選ぶ'
+
+const SHUFFLE_THEN_CHOOSING: Card = defineStrategy({
+  name: SHUFFLE_THEN_CHOOSING_NAME,
+  level: 0,
+  effect: function* () {
+    yield* shuffleLibrary()
+    yield* choose(['ア', 'イ'])
+    yield* choose(['ウ', 'エ'])
+  },
+})
+
+/** 2 度選ばせるストラテジーを、混ぜてから選ばせるものに差し替えたまとまり。ほかは同じ。 */
+const SHUFFLE_THEN_CHOOSING_DECKS = deckSource({ ...CARDS, 'TEST-S': SHUFFLE_THEN_CHOOSING })
+
+/**
  * 味方を選び、相手に 2 枚捨てさせ、また選ぶストラテジー（ADR-0052）。1 つの行動の中で選ぶ人が
  * 行動した側 → 相手 → 行動した側と入れ替わる場面を作る。
  */
@@ -1107,6 +1126,19 @@ describe('見てしまったら戻れない', () => {
     expect(to(refused.deliveries, acting)).toEqual([
       { kind: '行えなかった', reason: '見てしまったので戻れない' },
     ])
+  })
+})
+
+/** ADR-0052・#142。シャッフルは戻せない。断る理由は、見たためではなくシャッフルしたためと届く。 */
+describe('シャッフルしたら戻れない', () => {
+  it.each([['取り消す'], ['ひとつ戻る']] as const)('%s を、シャッフルしたことを理由に断る（ADR-0052・#142）', (kind) => {
+    const { outcome, acting } = playingStrategy(SHUFFLE_THEN_CHOOSING_DECKS, SHUFFLE_THEN_CHOOSING_NAME)
+    const second = send(outcome.rooms, acting, { kind: '選ぶ', answer: 0 })
+    expect(choiceOf(second.deliveries, acting)).toMatchObject({ answered: 1, mayCancel: true, mayGoBack: false })
+
+    const refused = send(second.rooms, acting, { kind })
+
+    expect(to(refused.deliveries, acting)).toEqual([{ kind: '行えなかった', reason: 'シャッフルしたので戻れない' }])
   })
 })
 

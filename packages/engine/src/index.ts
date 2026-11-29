@@ -300,13 +300,14 @@ export type {
   VisibleSmashJudgment,
 } from './perspective.js'
 export { activateTrap, playAsTrap, playCard } from './play.js'
-export { NOT_SIGNED_IN, SHARE_PATH_PREFIX, SIGN_IN_PATH, applyWithAnswers } from './protocol.js'
+export { NOT_SIGNED_IN, SHARE_PATH_PREFIX, SIGN_IN_PATH, applyWithAnswers, goBackBlocker } from './protocol.js'
 export type {
   ActionProgress,
   ChoiceAnswer,
   DeckId,
   DeckOrigin,
   FromClient,
+  GoBackBlocker,
   Opponent,
   OpponentKind,
   PublicShare,

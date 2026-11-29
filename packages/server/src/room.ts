@@ -1,6 +1,7 @@
 import {
   DUEL_FORMATS,
   applyWithAnswers,
+  goBackBlocker,
   checkCardLimits,
   checkDeckForFormat,
   hasEnded,
@@ -1389,6 +1390,12 @@ function answer(rooms: Rooms, participant: ParticipantId, chosen: ChoiceAnswer):
   return advance(rooms, room, duel, { ...pending, answers: [...pending.answers, chosen] })
 }
 
+/** 戻れない選択で戻ろうとした人に伝える理由。どちらに当たるかはエンジンに聞く。 */
+function noGoBackReason(duel: DuelInRoom, pending: NonNullable<DuelInRoom['pending']>): string {
+  const blocker = goBackBlocker(duel.state, pending.action, pending.answers)
+  return blocker === 'シャッフルした' ? 'シャッフルしたので戻れない' : '見てしまったので戻れない'
+}
+
 /** どこまで戻すか。 */
 type Rewind = 'ひとつ' | 'すべて'
 
@@ -1403,7 +1410,8 @@ type Rewind = 'ひとつ' | 'すべて'
  * （`mayGoBack`）が決める。比べる先は、取り消せる人なら行動を始める前の盤面、取り消せない人なら続けて
  * 答え始めた時の盤面である。そこから新しく見えたもの（その後に見えなくなったものも含む）があるか、
  * 相手の手札を見たこと・見せたことと山札を読んだこと（ADR-0041・ADR-0042・ADR-0052）か、
- * 山札のシャッフルがログにあれば、戻せない。ここは、それをそのまま尋ねて従うだけである。
+ * 山札のシャッフルがログにあれば、戻せない。断る理由（見たか、シャッフルしたか）もエンジンが
+ * 決定する（`protocol.ts` の `goBackBlocker`）。ここは、それをそのまま尋ねて従うだけである。
  *
  * 続けて答えた数が 0 なら、`ひとつ` でも行動そのものを取り消す。戻る先が無いためである。ただし取り消せる
  * のは、行動した側が、行動していない側の答えを受け取る前だけである（`mayCancel`、ADR-0052）。
@@ -1428,7 +1436,7 @@ function rewind(rooms: Rooms, participant: ParticipantId, how: Rewind): RoomOutc
   // 続けて答えた分があれば、`ひとつ` はその直前の答えを戻す。
   if (how === 'ひとつ' && choice.answered > 0) {
     // 戻せないとエンジンが判定したら断る。
-    if (!choice.mayGoBack) return refuse(rooms, participant, '見てしまったので戻れない')
+    if (!choice.mayGoBack) return refuse(rooms, participant, noGoBackReason(duel, pending))
 
     return advance(rooms, room, duel, { ...pending, answers: pending.answers.slice(0, -1) })
   }
@@ -1439,7 +1447,7 @@ function rewind(rooms: Rooms, participant: ParticipantId, how: Rewind): RoomOutc
   if (!choice.mayCancel) {
     return refuse(rooms, participant, pending.player === actor ? '相手が答えたので戻れない' : '戻せる答えが無い')
   }
-  if (!choice.mayGoBack) return refuse(rooms, participant, '見てしまったので戻れない')
+  if (!choice.mayGoBack) return refuse(rooms, participant, noGoBackReason(duel, pending))
 
   const cleared: DuelInRoom = { ...duel, pending: undefined }
   return { rooms: withRoom(rooms, { ...room, duel: cleared }), deliveries: boards(cleared), records: [] }
