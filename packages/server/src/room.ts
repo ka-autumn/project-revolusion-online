@@ -1401,9 +1401,9 @@ type Rewind = 'ひとつ' | 'すべて'
  *
  * 見たものを見なかったことにはできないので、戻せるかどうかは `protocol.ts` の `describeChoice`
  * （`mayGoBack`）が決める。比べる先は、取り消せる人なら行動を始める前の盤面、取り消せない人なら続けて
- * 答え始めた時の盤面で、そこから新しく見えたもの（その後に見えなくなったものも含む）があるか、
- * 相手の手札を見たこと・見せたことと山札を読んだこと（ADR-0041・ADR-0042・ADR-0052）がログに
- * あれば、戻せない。ここは、それをそのまま尋ねて従うだけである。
+ * 答え始めた時の盤面である。そこから新しく見えたもの（その後に見えなくなったものも含む）があるか、
+ * 相手の手札を見たこと・見せたことと山札を読んだこと（ADR-0041・ADR-0042・ADR-0052）か、
+ * 山札のシャッフルがログにあれば、戻せない。ここは、それをそのまま尋ねて従うだけである。
  *
  * 続けて答えた数が 0 なら、`ひとつ` でも行動そのものを取り消す。戻る先が無いためである。ただし取り消せる
  * のは、行動した側が、行動していない側の答えを受け取る前だけである（`mayCancel`、ADR-0052）。
@@ -1427,7 +1427,7 @@ function rewind(rooms: Rooms, participant: ParticipantId, how: Rewind): RoomOutc
   const actor = duel.state.turn.priority
   // 続けて答えた分があれば、`ひとつ` はその直前の答えを戻す。
   if (how === 'ひとつ' && choice.answered > 0) {
-    // 行動を始めてから見てしまったものがあれば、戻せない。
+    // 戻せないとエンジンが判定したら断る。
     if (!choice.mayGoBack) return refuse(rooms, participant, '見てしまったので戻れない')
 
     return advance(rooms, room, duel, { ...pending, answers: pending.answers.slice(0, -1) })

@@ -16,6 +16,7 @@ import {
   placeInZone,
   placeTopOfLibrary,
   putOnSquare,
+  shuffleLibrary,
   wit,
 } from './index.js'
 import type {
@@ -375,6 +376,37 @@ describe('取り消せない人が戻れるか', () => {
     it('相手が答え始める前に見えて山札へ戻ったカードは対象にせず、戻れる（ADR-0052・#142）', () => {
       const start = startWith(function* (duel) {
         yield* showAndReturn(duel)
+        yield* discardOpponentHand(2)
+      })
+
+      const progress = applyWithAnswers(start, PLAY, [0])
+
+      expectChoice(progress)
+      expect(progress.choice).toMatchObject({ player: '後攻', answered: 1, mayCancel: false, mayGoBack: true })
+    })
+  })
+
+  // ADR-0052・#142。シャッフルは戻せない。取り消せない人は、続けて答え始めた後のシャッフルだけで決まる。
+  describe('山札をシャッフルした後', () => {
+    const startWith = (effect: () => EffectStep<void>) =>
+      mainPhaseWith(defineStrategy({ name: 'テスト・混ぜて捨てさせる', level: 0, effect }), hand(['A', 'B', 'C', 'D']))
+
+    it('相手が答え始めた後にシャッフルしたら、戻れない（ADR-0052・#142）', () => {
+      const start = startWith(function* () {
+        yield* discardOpponentHand(1)
+        yield* shuffleLibrary()
+        yield* discardOpponentHand(1)
+      })
+
+      const progress = applyWithAnswers(start, PLAY, [0])
+
+      expectChoice(progress)
+      expect(progress.choice).toMatchObject({ player: '後攻', answered: 1, mayCancel: false, mayGoBack: false })
+    })
+
+    it('相手が答え始める前のシャッフルは対象にせず、戻れる（ADR-0052・#142）', () => {
+      const start = startWith(function* () {
+        yield* shuffleLibrary()
         yield* discardOpponentHand(2)
       })
 

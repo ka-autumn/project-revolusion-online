@@ -20,6 +20,7 @@ import {
   placeInZone,
   placeTopOfLibrary,
   putOnSquare,
+  shuffleLibrary,
   triggeredAbility,
 } from './index.js'
 import type {
@@ -1614,42 +1615,56 @@ describe('戻れるかどうか', () => {
     expect(cardsIn(progress.board, '先攻', '捨札').map((each) => each.id)).toEqual(['先攻の山札0'])
   })
 
+  const SELF = { id: '戻す役', square: { row: 0, column: 1 } as Square, controller: '先攻' as const }
+
+  /** 捨札の先頭のカードを、山札の 1 番下に戻す。 */
+  function* returnFromDiscard(duel: DuelView) {
+    const [top] = duel.discardPile()
+    if (top !== undefined) yield* placeInZone(top, '山札の1番下に戻す')
+  }
+
+  /** `effect` を持つ能力がバンクで解決を待ち、選ぶ余地があるように敵が 2 枚いる盤面。 */
+  function waitingFor(
+    effect: (duel: DuelView) => EffectStep<void>,
+    discarded: readonly CardInstance[] = [],
+    base: DuelState = waitingToReveal(),
+  ): DuelState {
+    const returner = defineUnit({
+      name: 'テスト・見せて戻す',
+      level: 1,
+      colors: ['赤'],
+      bp: 1000,
+      sp: 1000,
+      abilities: [triggeredAbility('登場した時', effect)],
+    })
+    const [triggered] = returner.abilities
+    if (triggered?.kind !== '誘発型能力') throw new Error('誘発型能力のはずだった')
+    const self = { ...SELF, card: returner }
+    const placed = putOnSquare(
+      putInZone(base, '先攻', '捨札', discarded),
+      self.square,
+      instantiate({ id: self.id, card: returner, owner: '先攻' }),
+    )
+
+    return { ...placed, bank: [{ ability: triggered, source: self.id, controller: '先攻', self }] }
+  }
+
+  /**
+   * `effect` を解決する行動を、最後まで進めた後の盤面。ログと山札はその行動の後のもので、
+   * 次の行動も同じ手順で始められるように、ターンの進み具合だけを行動の前に揃える。
+   */
+  function afterAction(effect: (duel: DuelView) => EffectStep<void>): DuelState {
+    const started = waitingFor(effect)
+    const progress = applyWithAnswers(started, PASS, [])
+    expectAdvanced(progress)
+    return { ...progress.state, turn: started.turn }
+  }
+
   /**
    * ADR-0052・#142。行動の中で一度見えたカードは、その後に見えなくなっても、新しく見たことは残る。
    * いまの盤面を比べるだけでは分からないので、比べる先の盤面より後に積まれたログの見え方で判定する。
    */
   describe('見えたカードが山札へ戻った後', () => {
-    const SELF = { id: '戻す役', square: { row: 0, column: 1 } as Square, controller: '先攻' as const }
-
-    /** 捨札の先頭のカードを、山札の 1 番下に戻す。 */
-    function* returnFromDiscard(duel: DuelView) {
-      const [top] = duel.discardPile()
-      if (top !== undefined) yield* placeInZone(top, '山札の1番下に戻す')
-    }
-
-    /** `effect` を持つ能力がバンクで解決を待ち、選ぶ余地があるように敵が 2 枚いる盤面。 */
-    function waitingFor(effect: (duel: DuelView) => EffectStep<void>, discarded: readonly CardInstance[] = []): DuelState {
-      const returner = defineUnit({
-        name: 'テスト・見せて戻す',
-        level: 1,
-        colors: ['赤'],
-        bp: 1000,
-        sp: 1000,
-        abilities: [triggeredAbility('登場した時', effect)],
-      })
-      const base = waitingToReveal()
-      const [triggered] = returner.abilities
-      if (triggered?.kind !== '誘発型能力') throw new Error('誘発型能力のはずだった')
-      const self = { ...SELF, card: returner }
-      const placed = putOnSquare(
-        putInZone(base, '先攻', '捨札', discarded),
-        self.square,
-        instantiate({ id: self.id, card: returner, owner: '先攻' }),
-      )
-
-      return { ...placed, bank: [{ ability: triggered, source: self.id, controller: '先攻', self }] }
-    }
-
     it('山札の 1 番上を見せて選ばせた後、山札へ戻してから選ばせても、戻れない（ADR-0052・#142）', () => {
       const started = waitingFor(function* (duel) {
         yield* placeTopOfLibrary('捨札に置く')
@@ -1710,6 +1725,63 @@ describe('戻れるかどうか', () => {
 
       expectChoice(progress)
       expect(cardsIn(progress.board, '後攻', '手札').map((each) => each.id)).toEqual(['後攻の山札0'])
+      expect(progress.choice.mayGoBack).toBe(true)
+    })
+
+    // 比べる先より前に見えたカードは対象にしない。ログ全体を比べると、ここが戻れなくなる。
+    it('前の行動で山札の 1 番上が見えて山札へ戻っていても、次の行動の選択は戻れる（ADR-0052・#142）', () => {
+      const previous = afterAction(function* (duel) {
+        yield* placeTopOfLibrary('捨札に置く')
+        yield* returnFromDiscard(duel)
+      })
+      const started = waitingFor(
+        function* (duel) {
+          yield* choose(duel.enemies())
+        },
+        [],
+        previous,
+      )
+
+      const progress = applyWithAnswers(started, PASS, [])
+
+      expectChoice(progress)
+      expect(progress.choice.mayGoBack).toBe(true)
+    })
+  })
+
+  // ADR-0052・#142。シャッフルは通常は戻せない操作なので、新しく見えたものが無くても戻れない。
+  describe('山札をシャッフルした後', () => {
+    it('行動の中でシャッフルしてから選ばせると、見えたカードが無くても戻れない（ADR-0052・#142）', () => {
+      const started = waitingFor(function* (duel) {
+        yield* choose(duel.enemies())
+        yield* shuffleLibrary()
+        yield* choose(duel.enemies())
+      })
+
+      const first = applyWithAnswers(started, PASS, [])
+      expectChoice(first)
+      expect(first.choice.mayGoBack).toBe(true)
+      const second = applyWithAnswers(started, PASS, [0])
+
+      expectChoice(second)
+      expect(second.choice).toMatchObject({ answered: 1, mayCancel: true, mayGoBack: false })
+    })
+
+    it('前の行動でシャッフルしていても、次の行動の選択は戻れる（ADR-0052・#142）', () => {
+      const previous = afterAction(function* () {
+        yield* shuffleLibrary()
+      })
+      const started = waitingFor(
+        function* (duel) {
+          yield* choose(duel.enemies())
+        },
+        [],
+        previous,
+      )
+
+      const progress = applyWithAnswers(started, PASS, [])
+
+      expectChoice(progress)
       expect(progress.choice.mayGoBack).toBe(true)
     })
   })
