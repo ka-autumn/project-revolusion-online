@@ -6,6 +6,7 @@ import {
   choose,
   createUntargetedTriggeredAbility,
   defineStrategy,
+  defineTrap,
   defineUnit,
   discardOpponentHand,
   drawCards,
@@ -24,6 +25,8 @@ import type {
   FromClient,
   LegalAction,
   OpponentKind,
+  Player,
+  PlayerZone,
   RestrictionChoice,
   ToClient,
   WireChoice,
@@ -273,6 +276,50 @@ const HIDING: Card = defineStrategy({
 })
 
 const HIDING_DECKS = deckSource({ ...CARDS, 'TEST-S': HIDING })
+
+/**
+ * 選んでから相手に 1 枚引かせて、また 2 度選ぶストラテジー。相手の手札にカードが入っても、選ぶ人に
+ * 新しく見えるものは無いので、戻れる（ADR-0079 の追跡の識別子と、戻る操作を合わせて確認する）。
+ */
+const DRAWING_NAME = 'テスト・部屋の引かせて選ぶ'
+
+const DRAWING: Card = defineStrategy({
+  name: DRAWING_NAME,
+  level: 0,
+  effect: function* (duel) {
+    yield* choose(['ア', 'イ'])
+    yield* drawCards(duel.opponent, 1)
+    yield* choose(['ウ', 'エ'])
+    yield* choose(['オ', 'カ'])
+  },
+})
+
+const DRAWING_DECKS = deckSource({ ...CARDS, 'TEST-S': DRAWING })
+
+/**
+ * 選んでから山札をシャッフルするストラテジー。選んでいる間は戻れて、選ばないほうには前の盤面が届き、
+ * 答えると行動が確定してシャッフルされる。
+ */
+const CHOOSING_THEN_SHUFFLE_NAME = 'テスト・部屋の選んで混ぜる'
+
+const CHOOSING_THEN_SHUFFLE: Card = defineStrategy({
+  name: CHOOSING_THEN_SHUFFLE_NAME,
+  level: 0,
+  effect: function* () {
+    yield* choose(['ア', 'イ'])
+    yield* shuffleLibrary()
+  },
+})
+
+const CHOOSING_THEN_SHUFFLE_DECKS = deckSource({ ...CARDS, 'TEST-S': CHOOSING_THEN_SHUFFLE })
+
+/** 手札から裏向きでトラップゾーンへ置くためのトラップ。 */
+const TRAP_NAME = 'テスト・部屋の罠'
+
+const TRAPPING_DECKS = deckSource({
+  ...CARDS,
+  'TEST-S': defineTrap({ name: TRAP_NAME, level: 0, triggerIcon: { kind: 'スマッシュ' } }),
+})
 
 const CODE = 'あいことば'
 
@@ -2583,5 +2630,218 @@ describe('部屋のルール', () => {
 
       expect(rulesInLobby(restored)).toEqual(UNRESTRICTED)
     })
+  })
+})
+
+// ADR-0079。サーバは部屋ごと・見る人ごとに、最後に送った盤面と追跡の識別子を持つ。
+describe('追跡の識別子を付けて送る盤面（ADR-0079）', () => {
+  const otherOf = (participant: ParticipantId): ParticipantId => (participant === 'あ' ? 'い' : 'あ')
+  const opponentSeatOf = (seat: Player): Player => (seat === '先攻' ? '後攻' : '先攻')
+
+  /** そのゾーンのカードに届いた番号。並びは届いた順。 */
+  const numbersIn = (board: WirePerspective, player: Player, zone: PlayerZone): readonly (number | undefined)[] =>
+    board.zones[player][zone].map((card) => card.trackingId)
+
+  /** 盤面のすべてのカードに届いた番号。 */
+  const allNumbers = (board: WirePerspective): readonly (number | undefined)[] => [
+    ...(['先攻', '後攻'] as const).flatMap((player) =>
+      Object.values(board.zones[player]).flatMap((cards) => cards.map((card) => card.trackingId)),
+    ),
+    ...board.squares.flat().map((card) => card.trackingId),
+    ...board.resolveZone.map((card) => card.trackingId),
+  ]
+
+  /** 山札の 1 番上のカードの番号。プランがあれば、それが 1 番上である（総合ルール 第2部 第21章 3-1）。 */
+  const topNumber = (board: WirePerspective, player: Player): number | undefined =>
+    [...numbersIn(board, player, 'プランゾーン'), ...numbersIn(board, player, '山札')][0]
+
+  it('両方の席に、盤面のすべてのカードへ重ならない番号が届く', () => {
+    const outcome = started()
+
+    for (const participant of ['あ', 'い'] as const) {
+      const numbers = allNumbers(boardOf(outcome.deliveries, participant))
+      expect(numbers.length).toBeGreaterThan(0)
+      expect(numbers.every((number) => number !== undefined)).toBe(true)
+      expect(new Set(numbers).size).toBe(numbers.length)
+    }
+  })
+
+  /** そのトラップを手札から裏向きで置けるところまで放棄で進めて、置く。 */
+  function trapping(): { readonly before: RoomOutcome; readonly placed: RoomOutcome; readonly acting: ParticipantId } {
+    let current = readyToAct(passUntil(started(TRAPPING_DECKS), 'メインフェイズ'))
+    for (let steps = 0; steps < 300; steps += 1) {
+      const board = boardOf(current.deliveries, 'あ')
+      const acting = participantAt(board.turn.priority, board.viewer)
+      const card = cardInHand(current, acting, TRAP_NAME)
+      const action = actionsOf(current.deliveries, acting).find(
+        (each) => each.kind === 'トラップとしてプレイする' && each.card === card,
+      )
+      if (action !== undefined) {
+        const placed = receive(current.rooms, acting, { kind: '行動する', action }, SETUP, TRAPPING_DECKS, ALL_LINKED)
+        return { before: current, placed, acting }
+      }
+      current = readyToAct(answerAll(send(current.rooms, acting, PASS)))
+    }
+    throw new Error('トラップを置けるところに届かなかった')
+  }
+
+  // 相手の手札は、出入りのたびに混ぜる束として扱う。出ていったカードと、手札に残ったカードを振り直す。
+  it('手札からトラップゾーンへ裏向きで置いたカードは、持ち主では同じ番号のまま、相手では手札と一緒に振り直される', () => {
+    const { before, placed, acting } = trapping()
+    const other = otherOf(acting)
+    const own = latestBoard(before.deliveries, acting)
+    const owner = own.viewer
+    const placedAt = own.zones[owner].手札.findIndex(
+      (card) => card.kind === '見えている' && card.instance.card.name === TRAP_NAME,
+    )
+    const [ownNumber] = numbersIn(boardOf(placed.deliveries, acting), owner, 'トラップゾーン')
+
+    expect(ownNumber).toBe(numbersIn(own, owner, '手札')[placedAt])
+    expect(numbersIn(boardOf(placed.deliveries, acting), owner, '手札')).toEqual(
+      numbersIn(own, owner, '手札').filter((number) => number !== ownNumber),
+    )
+
+    const seen = latestBoard(before.deliveries, other)
+    const received = boardOf(placed.deliveries, other)
+    const earlier = new Set(allNumbers(seen))
+    const after = [...numbersIn(received, owner, '手札'), ...numbersIn(received, owner, 'トラップゾーン')]
+    expect(after.length).toBeGreaterThan(1)
+    expect(after.some((number) => earlier.has(number))).toBe(false)
+  })
+
+  it('山札をシャッフルすると、その山札の番号は両方の席で振り直され、もう 1 人の山札は同じ番号のまま', () => {
+    const { outcome, acting, before } = playingStrategy(SHUFFLING_DECKS, SHUFFLING_NAME)
+    const done = answerAll(outcome)
+
+    for (const participant of ['あ', 'い'] as const) {
+      const previous = latestBoard(before.deliveries, participant)
+      const current = latestBoard(done.deliveries, participant)
+      const owner = latestBoard(done.deliveries, acting).viewer
+      const old = new Set(numbersIn(previous, owner, '山札'))
+      expect(old.size).toBeGreaterThan(0)
+      expect(numbersIn(current, owner, '山札').some((number) => old.has(number))).toBe(false)
+      expect(numbersIn(current, opponentSeatOf(owner), '山札')).toEqual(numbersIn(previous, opponentSeatOf(owner), '山札'))
+    }
+  })
+
+  /**
+   * 相手に引かせるストラテジーをプレイして 1 つ目の選択に答え、相手の手札にカードが入ったところまで
+   * 進める。`drawn` は、引かれる前の山札の 1 番上に、各席で振られていた番号。
+   */
+  function opponentDrewWhileChoosing() {
+    const { outcome, acting } = playingStrategy(DRAWING_DECKS, DRAWING_NAME)
+    const other = otherOf(acting)
+    const owner = boardOf(outcome.deliveries, other).viewer
+    const drawn = {
+      acting: topNumber(boardOf(outcome.deliveries, acting), owner),
+      other: topNumber(boardOf(outcome.deliveries, other), owner),
+    }
+    const second = send(outcome.rooms, acting, { kind: '選ぶ', answer: 0 })
+    return { first: outcome, second, acting, other, owner, drawn }
+  }
+
+  it('選ぶ人には相手の手札に入ったカードが振り直して届き、選ばないほうには確定した後も番号が続く（ADR-0081）', () => {
+    const { first, second, acting, other, owner, drawn } = opponentDrewWhileChoosing()
+    // 前提: 選ぶ人は戻れて、選ばないほうには行動を始める前の盤面が届いている。
+    expect(choiceOf(second.deliveries, acting)).toMatchObject({ mayGoBack: true, mayCancel: true })
+    expect(boardOf(second.deliveries, other)).toEqual(boardOf(first.deliveries, other))
+
+    const entered = numbersIn(boardOf(second.deliveries, acting), owner, '手札').at(-1)
+    expect(entered).toBeDefined()
+    expect(entered).not.toBe(drawn.acting)
+    expect(allNumbers(boardOf(first.deliveries, acting))).not.toContain(entered)
+
+    const third = send(second.rooms, acting, { kind: '選ぶ', answer: 0 })
+    const done = send(third.rooms, acting, { kind: '選ぶ', answer: 0 })
+
+    // 引いた人は、同じ番号のまま手札へ来る。
+    expect(numbersIn(boardOf(done.deliveries, other), owner, '手札').at(-1)).toBe(drawn.other)
+    // 選ぶ人は、途中の盤面と同じ番号で、確定した盤面を受け取る。
+    expect(numbersIn(boardOf(done.deliveries, acting), owner, '手札').at(-1)).toBe(entered)
+  })
+
+  // ADR-0079。戻る時も盤面の違いだけで決定する。相手の手札からカードが出ていくので、さらに振り直す。
+  it('「ひとつ戻る」「取り消す」で相手の手札へ引いた分を戻しても、前の番号へは戻らない', () => {
+    const { first, second, acting, owner } = opponentDrewWhileChoosing()
+    const drawnBoard = boardOf(second.deliveries, acting)
+    const earlier = new Set([...allNumbers(boardOf(first.deliveries, acting)), ...allNumbers(drawnBoard)])
+
+    const back = send(second.rooms, acting, { kind: 'ひとつ戻る' })
+    const returned = boardOf(back.deliveries, acting)
+    const mixed = [topNumber(returned, owner), ...numbersIn(returned, owner, '手札')]
+    expect(mixed.length).toBeGreaterThan(1)
+    expect(mixed.some((number) => earlier.has(number))).toBe(false)
+
+    const cancelled = send(back.rooms, acting, { kind: '取り消す' })
+    const restoredBoard = boardOf(cancelled.deliveries, acting)
+    // 戻った先から行動ごと取り消す間に、相手の手札の出入りは無いので、番号は続く。
+    expect([topNumber(restoredBoard, owner), ...numbersIn(restoredBoard, owner, '手札')]).toEqual(mixed)
+  })
+
+  it('選ぶ人が「ひとつ戻る」をしても、選ばないほうに届く番号は、それまでに届いた番号のまま（ADR-0081）', () => {
+    const { first, second, acting, other } = opponentDrewWhileChoosing()
+    const received = allNumbers(boardOf(first.deliveries, other))
+
+    const back = send(second.rooms, acting, { kind: 'ひとつ戻る' })
+
+    expect(allNumbers(boardOf(second.deliveries, other))).toEqual(received)
+    expect(allNumbers(boardOf(back.deliveries, other))).toEqual(received)
+  })
+
+  it('選ばないほうに前の盤面を送った後で確定した行動のシャッフルは、その山札の番号をすべて振り直す（ADR-0081）', () => {
+    const { outcome, acting, before } = playingStrategy(CHOOSING_THEN_SHUFFLE_DECKS, CHOOSING_THEN_SHUFFLE_NAME)
+    const other = otherOf(acting)
+    const owner = boardOf(outcome.deliveries, acting).viewer
+    const held = boardOf(outcome.deliveries, other)
+    // 前提: 選ばないほうには、行動を始める前の盤面が届いている。
+    expect(held).toEqual(latestBoard(before.deliveries, other))
+
+    const done = send(outcome.rooms, acting, { kind: '選ぶ', answer: 0 })
+
+    const current = boardOf(done.deliveries, other)
+    const old = new Set(numbersIn(held, owner, '山札'))
+    expect(old.size).toBeGreaterThan(0)
+    expect(numbersIn(current, owner, '山札').some((number) => old.has(number))).toBe(false)
+    expect(numbersIn(current, opponentSeatOf(owner), '山札')).toEqual(numbersIn(held, opponentSeatOf(owner), '山札'))
+  })
+
+  it('部屋が残っている間に入り直した人には、続いた番号が届く（ADR-0009）', () => {
+    const inPhase = readyToAct(passUntil(started(), 'エネルギーフェイズ'))
+    const placed = placeEnergy(inPhase)
+
+    const again = send(placed.rooms, 'い', entering(CODE))
+
+    expect(boardOf(again.deliveries, 'い')).toEqual(latestBoard(placed.deliveries, 'い'))
+  })
+
+  it('選ぶ人が選んでいる途中で入り直しても、番号が続く', () => {
+    const { second, acting } = opponentDrewWhileChoosing()
+
+    const again = send(second.rooms, acting, entering(CODE))
+
+    expect(boardOf(again.deliveries, acting)).toEqual(boardOf(second.deliveries, acting))
+  })
+
+  it('立て直した部屋は、最初に送る盤面で全部を新しく振り、その後は続ける', () => {
+    const record = started().records.find((each) => each.kind === '始まった')
+    if (record?.kind !== '始まった') throw new Error('始まった記録があるはずだった')
+    const restored = restore([{ ...record, kind: '読めた', steps: [] }], DECKS)
+
+    const first = send(restored, 'あ', entering(record.code))
+    const numbers = allNumbers(boardOf(first.deliveries, 'あ'))
+    expect([...numbers].sort((a, b) => (a ?? 0) - (b ?? 0))).toEqual(numbers.map((_, index) => index + 1))
+
+    const second = send(first.rooms, 'あ', entering(record.code))
+    expect(allNumbers(boardOf(second.deliveries, 'あ'))).toEqual(numbers)
+  })
+
+  it('CPU との対戦でも、人に届く盤面の番号が続く', () => {
+    const outcome = receive(emptyRooms(), 'あ', making('ひとり', 'CPU'), SETUP, DECKS, ALL_LINKED)
+    const board = latestBoard(outcome.deliveries, 'あ')
+    expect(allNumbers(board).every((number) => number !== undefined)).toBe(true)
+
+    const again = receive(outcome.rooms, 'あ', entering(SETUP.code), SETUP, DECKS, ALL_LINKED)
+
+    expect(latestBoard(again.deliveries, 'あ')).toEqual(board)
   })
 })
