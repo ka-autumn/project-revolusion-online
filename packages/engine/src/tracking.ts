@@ -34,12 +34,16 @@ export interface CardTracking {
  * この人に `board` を送る時の追跡の識別子を決定する（ADR-0079）。
  *
  * `previous` はこの人に最後に送った盤面の分で、まだ何も送っていなければ `undefined`（すべて新しく振る）。
- * 前の盤面にあったカードは、次のどちらかに当たらない限り、同じ番号のままにする。
+ * 前の盤面にあったカードは、次のどれにも当たらない限り、同じ番号のままにする。戻る時（`ひとつ戻る`・
+ * `取り消す`）も同じで、一度振り直した番号は前の番号へ戻らない。
  *
  * - 相手の手札に、前の盤面には無かったのに今はある。手札の中で他のカードと見分けが付かなくなる。
+ * - 相手の手札から、前の盤面にあったカードが 1 枚でも出ていった。出ていったカードと、いま相手の
+ *   手札にあるカードのすべてを振り直す。手札は、出入りのたびに混ぜる束として扱う。出ていったカードか
+ *   手札に残ったカードの番号が続くと、どのカードが出ていったかが分かる。
  * - 前の盤面より後に山札がシャッフルされ、前の盤面かいまの盤面で、そのプレイヤーの山札
- *   （プランゾーンを含む。同 第2部 第21章 3-1）にあった。シャッフルより先に山札を離れたカードも、
- *   どれが抜き出されたかを見分けられない。
+ *   （プランゾーンを含む。総合ルール 第2部 第21章 3-1）にあった。シャッフルより先に山札を離れた
+ *   カードも、どれが抜き出されたかを見分けられない。
  *
  * 新しく振る番号は、`board` の並びの順の通し番号である。エンジンの識別子や、見えていない情報の順に
  * 振ると、番号の順から届いていない情報が分かる（#95）。
@@ -75,19 +79,30 @@ function cardsOnBoard(board: DuelState): readonly CardInstance[] {
 
 /** 前の盤面からの変化で、`viewer` が見分けられなくなったカード。 */
 function cardsLostSight(previous: DuelState, board: DuelState, viewer: Player): ReadonlySet<CardId> {
-  const opponentsHand = (state: DuelState): readonly CardId[] =>
-    PLAYERS.filter((player) => player !== viewer).flatMap((player) =>
-      cardsIn(state, player, '手札').map((card) => card.id),
-    )
-  const alreadyInHand = new Set(opponentsHand(previous))
-  const entered = opponentsHand(board).filter((card) => !alreadyInHand.has(card))
+  const mixedInHand = PLAYERS.filter((player) => player !== viewer).flatMap((player) =>
+    cardsMixedInHand(previous, board, player),
+  )
 
   const shuffled = shuffledSince(previous, board).flatMap((player) =>
     [previous, board].flatMap((state) =>
       [...cardsIn(state, player, 'プランゾーン'), ...cardsIn(state, player, '山札')].map((card) => card.id),
     ),
   )
-  return new Set([...entered, ...shuffled])
+  return new Set([...mixedInHand, ...shuffled])
+}
+
+/**
+ * 前の盤面からの変化で、`owner` の手札を相手から見て、見分けられなくなったカード。何も出ていって
+ * いなければ、入ったカードである。1 枚でも出ていったら、前の手札といまの手札にあるカードのすべてである。
+ */
+function cardsMixedInHand(previous: DuelState, board: DuelState, owner: Player): readonly CardId[] {
+  const before = cardsIn(previous, owner, '手札').map((card) => card.id)
+  const now = cardsIn(board, owner, '手札').map((card) => card.id)
+  const stayed = new Set(now)
+  if (before.some((card) => !stayed.has(card))) return [...before, ...now]
+
+  const already = new Set(before)
+  return now.filter((card) => !already.has(card))
 }
 
 /**
