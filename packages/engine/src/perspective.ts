@@ -20,6 +20,7 @@ import type { Orientation } from './orientation.js'
 import { PLAYERS } from './player.js'
 import type { Player } from './player.js'
 import type { SmashJudgment } from './smash.js'
+import type { TrackingId, TrackingIdOf } from './tracking.js'
 import type { Turn } from './turn.js'
 import { unitsOnSquares } from './view.js'
 import { PLAYER_ZONES } from './zone.js'
@@ -94,10 +95,28 @@ export interface EffectiveKeywords {
  * 向きが意味を持つのはスクエア・トラップゾーン・エネルギーゾーン・スマッシュゾーンにある
  * カードだけである（同 第24章 1）。それ以外のゾーンで持っている値に意味が無いのは
  * `CardInstance.orientation` と同じで、写す側で消し込んではいない。
+ *
+ * 見えているかどうかによらず、追跡の識別子（`Tracked`）は付けられる。追跡の識別子は、見る人が
+ * 目で追える間だけ同じ値になる番号で、カードの正体を表さない（ADR-0079）。
  */
-export type VisibleCard =
+export type VisibleCard<T extends MaybeTracked = MaybeTracked> = (
   | { readonly kind: '見えている'; readonly instance: CardInstance }
   | { readonly kind: '見えていない'; readonly orientation: Orientation }
+) &
+  T
+
+/** 追跡の識別子が付いた、盤面の上のカード（ADR-0079）。 */
+export interface Tracked {
+  readonly trackingId: TrackingId
+}
+
+/**
+ * 追跡の識別子が付いていることも、付いていないこともある。`perspectiveOf` に追跡の識別子を取得する
+ * 関数を渡さなければ、どのカードにも付かない（CPU が手を選ぶ時）。
+ */
+export interface MaybeTracked {
+  readonly trackingId?: TrackingId
+}
 
 /**
  * ある視点から見た、解決を待っている能力 1 つ（ADR-0004）。
@@ -189,10 +208,10 @@ export type VisibleSmashJudgment = Omit<SmashJudgment, 'heldBank' | 'heldTrigger
  * ので、そのままでは送れない。カードをどう名指しし、クライアントがどう引き直すかは `wire.ts`
  * が決める。ここで決めているのは「誰に何が見えてよいか」である。
  */
-export interface DuelPerspective {
+export interface DuelPerspective<T extends MaybeTracked = MaybeTracked> {
   /** この盤面を見ているプレイヤー。 */
   readonly viewer: Player
-  readonly squares: readonly (readonly CardInstance[])[]
+  readonly squares: readonly (readonly (CardInstance & T)[])[]
   /**
    * 継続効果を適用した後の、スクエアにいるユニットのデータ（#91）。
    *
@@ -207,11 +226,11 @@ export interface DuelPerspective {
    * だけ。能力を与える効果が、スクエアの外のカードに及ぶためである。
    */
   readonly effectiveKeywords: readonly EffectiveKeywords[]
-  readonly zones: Readonly<Record<Player, Readonly<Record<PlayerZone, readonly VisibleCard[]>>>>
+  readonly zones: Readonly<Record<Player, Readonly<Record<PlayerZone, readonly VisibleCard<T>[]>>>>
   readonly damage: Readonly<Record<Player, number>>
   readonly turn: Turn
   readonly bank: readonly VisibleAbility[]
-  readonly resolveZone: readonly CardInstance[]
+  readonly resolveZone: readonly (CardInstance & T)[]
   readonly triggered: readonly VisibleAbility[]
   readonly createdAbilities: readonly VisibleCreatedAbility[]
   readonly playedIntoCenter: readonly CardId[]
@@ -299,22 +318,33 @@ function seesFace(state: DuelState, viewer: Player, owner: Player, zone: PlayerZ
   }
 }
 
-function project(state: DuelState, viewer: Player, owner: Player, zone: PlayerZone): readonly VisibleCard[] {
+/** 盤面のカード 1 枚に付けるもの。追跡の識別子を付けない射影では、空のオブジェクトである。 */
+type Tag<T extends MaybeTracked> = (card: CardId) => T
+
+const untracked: Tag<MaybeTracked> = () => ({})
+
+function project<T extends MaybeTracked>(
+  state: DuelState,
+  viewer: Player,
+  owner: Player,
+  zone: PlayerZone,
+  tag: Tag<T>,
+): readonly VisibleCard<T>[] {
   return cardsIn(state, owner, zone).map((instance) =>
     seesFace(state, viewer, owner, zone, instance)
-      ? { kind: '見えている', instance }
-      : { kind: '見えていない', orientation: instance.orientation },
+      ? { kind: '見えている' as const, instance, ...tag(instance.id) }
+      : { kind: '見えていない' as const, orientation: instance.orientation, ...tag(instance.id) },
   )
 }
 
-function projectZones(state: DuelState, viewer: Player): DuelPerspective['zones'] {
-  const zonesOf = (owner: Player): Readonly<Record<PlayerZone, readonly VisibleCard[]>> =>
-    Object.fromEntries(PLAYER_ZONES.map((zone) => [zone, project(state, viewer, owner, zone)])) as Record<
+function projectZones<T extends MaybeTracked>(state: DuelState, viewer: Player, tag: Tag<T>): DuelPerspective<T>['zones'] {
+  const zonesOf = (owner: Player): Readonly<Record<PlayerZone, readonly VisibleCard<T>[]>> =>
+    Object.fromEntries(PLAYER_ZONES.map((zone) => [zone, project(state, viewer, owner, zone, tag)])) as Record<
       PlayerZone,
-      readonly VisibleCard[]
+      readonly VisibleCard<T>[]
     >
 
-  return Object.fromEntries(PLAYERS.map((owner) => [owner, zonesOf(owner)])) as DuelPerspective['zones']
+  return Object.fromEntries(PLAYERS.map((owner) => [owner, zonesOf(owner)])) as DuelPerspective<T>['zones']
 }
 
 /**
@@ -384,7 +414,7 @@ export function visibleIds(
  */
 export function visibleIdsOf(state: DuelState, viewer: Player): ReadonlySet<CardId> {
   const { squares, resolveZone } = state
-  return visibleIds({ zones: projectZones(state, viewer), squares, resolveZone })
+  return visibleIds({ zones: projectZones(state, viewer, untracked), squares, resolveZone })
 }
 
 /**
@@ -590,8 +620,17 @@ function ownsTrap(state: DuelState, viewer: Player, met: TrapConditionMet): bool
  * だけで、ここを通した結果からデュエルを進めることはできない。進められるのは完全な盤面を持つ
  * サーバだけである。
  */
-export function perspectiveOf(state: DuelState, viewer: Player): DuelPerspective {
-  const board = projectBoard(state, viewer)
+export function perspectiveOf(state: DuelState, viewer: Player): DuelPerspective
+/** 盤面の上のすべてのカードに、追跡の識別子を付ける（ADR-0079、`tracking.ts`）。 */
+export function perspectiveOf(state: DuelState, viewer: Player, trackingIdOf: TrackingIdOf): DuelPerspective<Tracked>
+export function perspectiveOf(state: DuelState, viewer: Player, trackingIdOf?: TrackingIdOf): DuelPerspective {
+  return trackingIdOf === undefined
+    ? perspectiveWith(state, viewer, untracked)
+    : perspectiveWith(state, viewer, (card): Tracked => ({ trackingId: trackingIdOf(card) }))
+}
+
+function perspectiveWith<T extends MaybeTracked>(state: DuelState, viewer: Player, tag: Tag<T>): DuelPerspective<T> {
+  const board = projectBoard(state, viewer, tag)
   // `during` はそのまま写す。落とすものが無い（`DuelPerspective.log`）ので、射影を通す先は
   // できごとの側だけである。
   const log = state.log.map((recorded): LoggedEvent => ({
@@ -677,20 +716,22 @@ function effectiveKeywordsOf(state: DuelState): readonly EffectiveKeywords[] {
 }
 
 /** ログ以外の射影。 */
-function projectBoard(state: DuelState, viewer: Player): DuelPerspective {
-  const zones = projectZones(state, viewer)
+function projectBoard<T extends MaybeTracked>(state: DuelState, viewer: Player, tag: Tag<T>): DuelPerspective<T> {
+  const zones = projectZones(state, viewer, tag)
+  const tagged = (cards: readonly CardInstance[]): readonly (CardInstance & T)[] =>
+    cards.map((instance) => ({ ...instance, ...tag(instance.id) }))
   let seen: ReadonlySet<CardId> | undefined
   const visible: VisibleCards = () => (seen ??= visibleIds({ zones, squares: state.squares, resolveZone: state.resolveZone }))
   return {
     viewer,
-    squares: state.squares,
+    squares: state.squares.map(tagged),
     effective: effectiveUnitData(state),
     effectiveKeywords: effectiveKeywordsOf(state),
     zones,
     damage: state.damage,
     turn: state.turn,
     bank: state.bank.map((banked) => visibleAbility(banked, visible)),
-    resolveZone: state.resolveZone,
+    resolveZone: tagged(state.resolveZone),
     triggered: state.triggered.map((banked) => visibleAbility(banked, visible)),
     // 対象を持たない能力（ADR-0065）は、画面に表示する場所が無いので送らない。
     createdAbilities: state.createdAbilities.flatMap(({ controller, affecting, ability, createdBy }) =>

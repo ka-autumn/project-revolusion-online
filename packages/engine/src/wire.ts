@@ -10,12 +10,14 @@ import type {
   DuelPerspective,
   EffectiveKeywords,
   EffectiveUnitData,
+  MaybeTracked,
   VisibleAbility,
   VisibleBattle,
   VisibleCard,
   VisibleCreatedAbility,
   VisibleSmashJudgment,
 } from './perspective.js'
+import type { TrackingId } from './tracking.js'
 import { PLAYERS } from './player.js'
 import type { Player } from './player.js'
 import type { Turn } from './turn.js'
@@ -124,12 +126,27 @@ export interface WireCardInstance {
   readonly controller: Player
   readonly orientation: Orientation
   readonly damage: number
+  /**
+   * 見る人ごとの追跡の識別子（ADR-0079）。スクエアと解決ゾーンのカードに付く。盤面の外のカード
+   * （`namedInLog`）は位置を持たないので、付けない。ゾーンのカードの分は `WireVisibleCard` の側にある。
+   *
+   * 画面とサーバは別々にデプロイされ、古いサーバからは届かない。受ける側は、無ければカードを前の
+   * 盤面と結び付けられないものとして扱う。
+   */
+  readonly trackingId?: TrackingId
 }
 
-/** 通信に載せる形にした `VisibleCard`。見えていない側は元から表記を持たない。 */
-export type WireVisibleCard =
+/**
+ * 通信の形式にした `VisibleCard`。見えていない側は元から表記を持たない。
+ *
+ * `trackingId` は見る人ごとの追跡の識別子（ADR-0079）で、見えていないカードにも付く。古いサーバ
+ * からは届かない（`WireCardInstance.trackingId`）。
+ */
+export type WireVisibleCard = (
   | { readonly kind: '見えている'; readonly instance: WireCardInstance }
   | { readonly kind: '見えていない'; readonly orientation: Orientation }
+) &
+  MaybeTracked
 
 /** 通信に載せる形にした `UnitOnSquare`。 */
 export interface WireUnitOnSquare {
@@ -256,8 +273,19 @@ export interface WireLoggedEvent extends Omit<LoggedEvent, 'event'> {
 /**
  * `toWire` が作成する盤面。決着のデータは、受け取る側の型（`WirePerspective`）と違って `defeats` を
  * 省略できない。送る側で `defeats` を落としたら、型の検査で止まる。
+ *
+ * 追跡の識別子も同じで、渡した盤面のカードに付いていれば（`T` が `Tracked`）、作成する盤面でも
+ * 省略できない。
  */
-type SentPerspective = Omit<WirePerspective, 'result' | 'log'> & Pick<DuelPerspective, 'result' | 'log'>
+type SentPerspective<T extends MaybeTracked> = Omit<
+  WirePerspective,
+  'result' | 'log' | 'squares' | 'zones' | 'resolveZone'
+> &
+  Pick<DuelPerspective, 'result' | 'log'> & {
+    readonly squares: readonly (readonly (WireCardInstance & T)[])[]
+    readonly zones: Readonly<Record<Player, Readonly<Record<PlayerZone, readonly (WireVisibleCard & T)[]>>>>
+    readonly resolveZone: readonly (WireCardInstance & T)[]
+  }
 
 /** 種別によらず書かれていることを写す。能力と効果は写さない。 */
 function written(card: Card): WireWrittenCard & { readonly type: CardType } {
@@ -305,7 +333,10 @@ export function faceOf(card: Card): WireCardFace {
   }
 }
 
-export function instanceToWire(instance: CardInstance, presentationOf: CardPresentationOf = withoutPresentation): WireCardInstance {
+export function instanceToWire<T extends MaybeTracked = MaybeTracked>(
+  instance: CardInstance & T,
+  presentationOf: CardPresentationOf = withoutPresentation,
+): WireCardInstance & T {
   return { ...instance, card: { ...faceOf(instance.card), ...presentationOf(instance.card) } }
 }
 
@@ -331,9 +362,12 @@ function occasionToWire(occasion: TrapOccasion, presentationOf: CardPresentation
   }
 }
 
-function visibleToWire(visible: VisibleCard, presentationOf: CardPresentationOf): WireVisibleCard {
+function visibleToWire<T extends MaybeTracked>(
+  visible: VisibleCard<T>,
+  presentationOf: CardPresentationOf,
+): WireVisibleCard & T {
   return visible.kind === '見えている'
-    ? { kind: '見えている', instance: instanceToWire(visible.instance, presentationOf) }
+    ? { ...visible, instance: instanceToWire(visible.instance, presentationOf) }
     : visible
 }
 
@@ -347,14 +381,17 @@ function visibleToWire(visible: VisibleCard, presentationOf: CardPresentationOf)
  * 盤面を描いて選んだものを送るだけで、デュエルを進めるのは完全な盤面を持つサーバだけである
  * （ADR-0010）。
  */
-export function toWire(perspective: DuelPerspective, presentationOf: CardPresentationOf = withoutPresentation): SentPerspective {
-  const zonesOf = (owner: Player): Readonly<Record<PlayerZone, readonly WireVisibleCard[]>> =>
+export function toWire<T extends MaybeTracked>(
+  perspective: DuelPerspective<T>,
+  presentationOf: CardPresentationOf = withoutPresentation,
+): SentPerspective<T> {
+  const zonesOf = (owner: Player): Readonly<Record<PlayerZone, readonly (WireVisibleCard & T)[]>> =>
     Object.fromEntries(
-      PLAYER_ZONES.map((zone): readonly [PlayerZone, readonly WireVisibleCard[]] => [
+      PLAYER_ZONES.map((zone): readonly [PlayerZone, readonly (WireVisibleCard & T)[]] => [
         zone,
         perspective.zones[owner][zone].map((visible) => visibleToWire(visible, presentationOf)),
       ]),
-    ) as Record<PlayerZone, readonly WireVisibleCard[]>
+    ) as Record<PlayerZone, readonly (WireVisibleCard & T)[]>
 
   // 画面は使わないので、通信には載せない（ADR-0068）。CPU が読む視点にだけある。
   const { movedThisTurn: _movedThisTurn, ...shown } = perspective
@@ -365,7 +402,7 @@ export function toWire(perspective: DuelPerspective, presentationOf: CardPresent
     namedInLog: perspective.namedInLog.map((instance) => instanceToWire(instance, presentationOf)),
     effective: perspective.effective,
     effectiveKeywords: perspective.effectiveKeywords,
-    zones: Object.fromEntries(PLAYERS.map((owner) => [owner, zonesOf(owner)])) as WirePerspective['zones'],
+    zones: Object.fromEntries(PLAYERS.map((owner) => [owner, zonesOf(owner)])) as SentPerspective<T>['zones'],
     resolveZone: perspective.resolveZone.map((instance) => instanceToWire(instance, presentationOf)),
     // `metAt` は権利の判定にだけ使う値（`priority.ts` の `deferringRights`）なので、載せない。
     // 発動できるかどうかは行える手に現れる（ADR-0010）。

@@ -293,6 +293,8 @@ export type {
   EffectiveKeywords,
   EffectiveUnitData,
   GrantedAbilityText,
+  MaybeTracked,
+  Tracked,
   VisibleAbility,
   VisibleBattle,
   VisibleCard,
@@ -367,6 +369,8 @@ export { OPENING_HAND_SIZE, prepareDuel } from './setup.js'
 export type { DuelPreparation, DuelSetup, Seat, SeatedViolation } from './setup.js'
 export { SMASH_JUDGMENT_STEPS, smashesOf } from './smash.js'
 export type { SmashJudgment, SmashJudgmentStep } from './smash.js'
+export { trackCards, trackingIdOf } from './tracking.js'
+export type { CardTracking, TrackingId, TrackingIdOf } from './tracking.js'
 export { PHASES } from './turn.js'
 export type { Phase, Turn } from './turn.js'
 export { faceOf, toWire } from './wire.js'

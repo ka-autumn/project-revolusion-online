@@ -1,0 +1,335 @@
+import { describe, expect, it } from 'vitest'
+// 盤面を組み立てて、カードを 1 つずつ動かすためだけに使う。engine の中の部品で、公開する API では
+// ない（`perspective.test.ts` と同じ）。
+import { draw, moveToResolveZone, moveToSquare, moveToZoneWithoutTriggers, putInZone } from './duel.js'
+import {
+  PLAYERS,
+  PLAYER_ZONES,
+  applyWithAnswers,
+  cardsIn,
+  chooseAtMostOneFromLibrary,
+  defineStrategy,
+  defineUnit,
+  emptyDuelState,
+  instantiate,
+  passPriority,
+  perspectiveOf,
+  placeOnSquare,
+  putOnSquare,
+  shuffleLibrary,
+  toWire,
+  trackCards,
+  trackingIdOf,
+} from './index.js'
+import type {
+  ActionProgress,
+  CardTracking,
+  Chooser,
+  DuelState,
+  LegalAction,
+  Player,
+  PlayerZone,
+  Square,
+  TrackingId,
+} from './index.js'
+
+// 検証するのは番号の続き方だけなので、カードは名前しか違わない架空のもので足りる（ADR-0002）。
+function unit(name: string) {
+  return defineUnit({ name: `テスト・${name}`, level: 1, bp: 1000, sp: 1000 })
+}
+
+function card(id: string, owner: Player) {
+  return instantiate({ id, card: unit(id), owner })
+}
+
+function put(state: DuelState, owner: Player, zone: PlayerZone, ...ids: readonly string[]): DuelState {
+  return putInZone(state, owner, zone, [...cardsIn(state, owner, zone), ...ids.map((id) => card(id, owner))])
+}
+
+const FIRST: Square = { row: 0, column: 0 }
+const SECOND: Square = { row: 1, column: 0 }
+
+/** 両方のプレイヤーに山札・手札・場のカードがある盤面。 */
+function filled(): DuelState {
+  const zones = PLAYERS.reduce(
+    (state, player) =>
+      put(
+        put(put(state, player, '山札', `${player}の山札0`, `${player}の山札1`, `${player}の山札2`), player, '手札', `${player}の手札0`, `${player}の手札1`),
+        player,
+        'プランゾーン',
+        `${player}のプラン`,
+      ),
+    emptyDuelState(),
+  )
+  return putOnSquare(zones, FIRST, card('ユニット', '先攻'))
+}
+
+/** カードの識別子の並びに、振られている追跡の識別子。 */
+function numbersOf(tracking: CardTracking, ids: readonly string[]): readonly (TrackingId | undefined)[] {
+  return ids.map((id) => tracking.ids.get(id))
+}
+
+/** 両方の視点の追跡を、盤面を順に送ったものとして進める。 */
+function follow(...boards: readonly DuelState[]): Readonly<Record<Player, readonly CardTracking[]>> {
+  const through = (viewer: Player): readonly CardTracking[] =>
+    boards.reduce<readonly CardTracking[]>((sent, board) => [...sent, trackCards(sent.at(-1), board, viewer)], [])
+  return { 先攻: through('先攻'), 後攻: through('後攻') }
+}
+
+/** 最初の盤面と次の盤面の、そのカードの番号。 */
+function across(tracking: readonly CardTracking[], id: string): readonly [TrackingId | undefined, TrackingId | undefined] {
+  const [before, after] = tracking
+  return [before?.ids.get(id), after?.ids.get(id)]
+}
+
+function expectKept(tracking: readonly CardTracking[], id: string): void {
+  const [before, after] = across(tracking, id)
+  expect(before).toBeDefined()
+  expect(after).toBe(before)
+}
+
+function expectRenumbered(tracking: readonly CardTracking[], id: string): void {
+  const [before, after] = across(tracking, id)
+  expect(before).toBeDefined()
+  expect(after).toBeDefined()
+  // 振り直した番号は、前の盤面のどのカードの番号とも重ならない。
+  expect([...(tracking[0]?.ids.values() ?? [])]).not.toContain(after)
+}
+
+// ADR-0079。見る人が目で追える間は同じ番号にし、見分けの付かないカードの中へ混ざる時に振り直す。
+describe('追跡の識別子（ADR-0079）', () => {
+  it('盤面にあるカードのすべてに、重ならない番号を振る', () => {
+    const state = moveToResolveZone(filled(), '先攻の手札0')
+    const tracking = trackCards(undefined, state, '先攻')
+
+    const perspective = perspectiveOf(state, '先攻', trackingIdOf(tracking))
+    const numbers = [
+      ...PLAYERS.flatMap((player) => PLAYER_ZONES.flatMap((zone) => perspective.zones[player][zone].map((each) => each.trackingId))),
+      ...perspective.squares.flat().map((each) => each.trackingId),
+      ...perspective.resolveZone.map((each) => each.trackingId),
+    ]
+
+    expect(numbers.every((number) => typeof number === 'number')).toBe(true)
+    expect(new Set(numbers).size).toBe(numbers.length)
+    expect(numbers).toHaveLength(filled().zones.先攻.山札.length * 2 + 4 + 2 + 1)
+  })
+
+  it('新しい番号は、盤面の並び（プレイヤー・ゾーン・並び、スクエア、解決ゾーン）の順に振る', () => {
+    const state = moveToResolveZone(filled(), '先攻の手札0')
+    const tracking = trackCards(undefined, state, '後攻')
+    const order = [
+      ...PLAYERS.flatMap((player) => PLAYER_ZONES.flatMap((zone) => cardsIn(state, player, zone))),
+      ...state.squares.flat(),
+      ...state.resolveZone,
+    ]
+
+    expect(numbersOf(tracking, order.map((each) => each.id))).toEqual(order.map((_, index) => index + 1))
+  })
+
+  it('同じ盤面をもう一度送ると、番号は変化しない', () => {
+    const state = filled()
+    const { 先攻 } = follow(state, state)
+
+    expect([...(先攻[1]?.ids ?? [])]).toEqual([...(先攻[0]?.ids ?? [])])
+  })
+
+  it('スクエアからスクエアへ移動したカードは、両方の見る人で同じ番号のまま', () => {
+    const state = filled()
+    const moved = moveToSquare(state, 'ユニット', SECOND, { controller: '先攻', orientation: 'フリーズ' })
+    const tracked = follow(state, moved)
+
+    for (const viewer of PLAYERS) expectKept(tracked[viewer], 'ユニット')
+  })
+
+  it('手札からトラップゾーンへ裏向きで置いたカードは、両方の見る人で同じ番号のまま', () => {
+    const state = filled()
+    const placed = moveToZoneWithoutTriggers(state, '先攻の手札0', 'トラップゾーン')
+    const tracked = follow(state, placed)
+
+    for (const viewer of PLAYERS) expectKept(tracked[viewer], '先攻の手札0')
+  })
+
+  it('山札の 1 番上や 1 番下へ置いたカードは、両方の見る人で同じ番号のまま', () => {
+    const state = filled()
+    for (const position of ['1番上', '1番下'] as const) {
+      const placed = moveToZoneWithoutTriggers(state, 'ユニット', '山札', 'リリース', position)
+      const tracked = follow(state, placed)
+
+      for (const viewer of PLAYERS) expectKept(tracked[viewer], 'ユニット')
+    }
+  })
+
+  it('山札の上から引いたカードは、引いた人では同じ番号のまま、相手では振り直される', () => {
+    const state = filled()
+    // 1 番上はプランゾーンのカードである（総合ルール 第2部 第21章 3-1）。
+    const drawn = draw(draw(state, '先攻'), '先攻')
+    const tracked = follow(state, drawn)
+
+    for (const id of ['先攻のプラン', '先攻の山札0']) {
+      expectKept(tracked.先攻, id)
+      expectRenumbered(tracked.後攻, id)
+    }
+    expectKept(tracked.後攻, '先攻の手札0')
+  })
+
+  it('持ち主の手札に戻った場のカードは、持ち主では同じ番号のまま、相手では振り直される', () => {
+    const state = filled()
+    const returned = moveToZoneWithoutTriggers(state, 'ユニット', '手札')
+    const tracked = follow(state, returned)
+
+    expectKept(tracked.先攻, 'ユニット')
+    expectRenumbered(tracked.後攻, 'ユニット')
+  })
+
+  it('相手の手札に入ってから出たカードは、入った時の番号のまま', () => {
+    const state = filled()
+    const returned = moveToZoneWithoutTriggers(state, 'ユニット', '手札')
+    const discarded = moveToZoneWithoutTriggers(returned, 'ユニット', '捨札')
+    const tracked = follow(state, returned, discarded)
+
+    expect(tracked.後攻[2]?.ids.get('ユニット')).toBe(tracked.後攻[1]?.ids.get('ユニット'))
+  })
+
+  // ADR-0079・総合ルール 第2部 第23章 1-1・2-1。番号の並びから、届いていない情報が分からない（#95）。
+  it('公開されたできごとが同じで見えていないカードだけが違うデュエルでは、届く番号がすべて同じになる', () => {
+    // 後攻の手札と山札は、識別子も中身も持ち順も違う。枚数と、公開された動きは同じにする。
+    const duel = (hidden: readonly string[]) => {
+      const [handA, handB, topA, topB] = hidden
+      const state = put(
+        put(putOnSquare(emptyDuelState(), FIRST, card('ユニット', '後攻')), '後攻', '手札', handA as string, handB as string),
+        '後攻',
+        '山札',
+        topA as string,
+        topB as string,
+      )
+      const drawn = draw(state, '後攻')
+      return [state, drawn, moveToZoneWithoutTriggers(drawn, 'ユニット', '手札')]
+    }
+    const numbers = (boards: readonly DuelState[]) =>
+      follow(...boards).先攻.map((tracking) => {
+        const perspective = perspectiveOf(tracking.board, '先攻', trackingIdOf(tracking))
+        return [
+          ...PLAYER_ZONES.flatMap((zone) => perspective.zones.後攻[zone].map((each) => each.trackingId)),
+          ...perspective.squares.flat().map((each) => each.trackingId),
+        ]
+      })
+
+    expect(numbers(duel(['z', 'y', 'x', 'w']))).toEqual(numbers(duel(['a', 'b', 'c', 'd'])))
+  })
+
+  it('ログが前に送った盤面の続きでない時（戻る時）は、シャッフルが無いものとして扱う', () => {
+    const state = shuffled(filledMain())
+    const earlier = filledMain()
+    const tracked = follow(state, earlier)
+
+    for (const viewer of PLAYERS) expectKept(tracked[viewer], '先攻の山札0')
+  })
+})
+
+describe('山札のシャッフルと追跡の識別子（ADR-0079・ADR-0042）', () => {
+  it('シャッフルされた山札のカードは、両方の見る人で振り直される。もう 1 人の山札のカードは同じ番号のまま', () => {
+    const state = filledMain()
+    const after = shuffled(state)
+    const tracked = follow(state, after)
+
+    for (const viewer of PLAYERS) {
+      // プランは裏向きになって一緒に混ざる（総合ルール 第2部 第21章 3-5）。
+      for (const id of ['先攻の山札0', '先攻の山札1', '先攻の山札2', '先攻のプラン']) expectRenumbered(tracked[viewer], id)
+      for (const id of cardsIn(state, '後攻', '山札').map((each) => each.id)) expectKept(tracked[viewer], id)
+    }
+  })
+
+  // 山札を読んで抜き出したカードは、シャッフルより先に山札を離れる。どれが抜き出されたかは見分けられない。
+  it('シャッフルより先に山札から抜き出したカードも、移った先で振り直される', () => {
+    const state = filledMain(extracting)
+    const after = play(state, [0])
+    const tracked = follow(state, after)
+
+    expect(after.squares.flat().map((each) => each.id)).toContain('先攻の山札0')
+    for (const viewer of PLAYERS) expectRenumbered(tracked[viewer], '先攻の山札0')
+  })
+})
+
+describe('射影と通信の形式の追跡の識別子（ADR-0079）', () => {
+  it('追跡の識別子を取得する関数を渡さなければ、どのカードにも付かない', () => {
+    const sent = JSON.stringify(toWire(perspectiveOf(filled(), '先攻')))
+
+    expect(sent).not.toContain('trackingId')
+  })
+
+  it('見えているカードの instance.id は届き、見えていないカードには追跡の識別子だけが付く', () => {
+    const state = filled()
+    const tracking = trackCards(undefined, state, '先攻')
+    const sent = toWire(perspectiveOf(state, '先攻', trackingIdOf(tracking)))
+
+    const [own] = sent.zones.先攻.手札
+    expect(own).toMatchObject({ kind: '見えている', instance: { id: '先攻の手札0' }, trackingId: tracking.ids.get('先攻の手札0') })
+    expect(sent.zones.後攻.手札[0]).toEqual({
+      kind: '見えていない',
+      orientation: 'リリース',
+      trackingId: tracking.ids.get('後攻の手札0'),
+    })
+    expect(sent.squares.flat()[0]?.trackingId).toBe(tracking.ids.get('ユニット'))
+  })
+
+  it('盤面の外のカード（ログが名指しするカード）には、追跡の識別子を付けない', () => {
+    // プレイしたストラテジーを山札へ戻す。ログは名指ししたままで、盤面では見えないので `namedInLog` に入る。
+    const state = moveToZoneWithoutTriggers(play(filledMain()), 'ストラテジー', '山札')
+    const sent = toWire(perspectiveOf(state, '先攻', trackingIdOf(trackCards(undefined, state, '先攻'))))
+
+    expect(sent.namedInLog.map((each) => each.id)).toContain('ストラテジー')
+    for (const each of sent.namedInLog) expect(each).not.toHaveProperty('trackingId')
+  })
+})
+
+const shuffling = defineStrategy({
+  name: 'テスト・シャッフル',
+  level: 0,
+  effect: function* () {
+    yield* shuffleLibrary()
+  },
+})
+
+/** 山札を読んで 1 枚をスクエアに置いてから、残りをシャッフルする。 */
+const extracting = defineStrategy({
+  name: 'テスト・抜き出してシャッフル',
+  level: 0,
+  effect: function* () {
+    const found = yield* chooseAtMostOneFromLibrary((each) => each.card.name === 'テスト・先攻の山札0')
+    if (found !== undefined) yield* placeOnSquare(found, SECOND, 'リリースして置く')
+    yield* shuffleLibrary()
+  },
+})
+
+const chooseFirst: Chooser = (candidates) => candidates[0]
+
+const PLAY: LegalAction = { kind: 'カードをプレイする', declaration: { card: 'ストラテジー' } }
+
+/** 先攻がストラテジーをプレイできるメインフェイズの盤面。山札の中身は `filled` と同じにする。 */
+function filledMain(strategy: ReturnType<typeof defineStrategy> = shuffling): DuelState {
+  // 進行を進める間に山札が尽きないよう、山札は後で差し替える。
+  let current = PLAYERS.reduce(
+    (state, player) => put(state, player, '山札', ...Array.from({ length: 10 }, (_, index) => `${player}の仮の山札${index}`)),
+    emptyDuelState(),
+  )
+  while (current.turn.phase !== 'メインフェイズ') current = passPriority(current, chooseFirst)
+  current = passPriority(current, chooseFirst)
+  for (const player of PLAYERS) {
+    current = putInZone(putInZone(current, player, '山札', []), player, '手札', [])
+    current = put(current, player, '山札', `${player}の山札0`, `${player}の山札1`, `${player}の山札2`)
+    current = putInZone(current, player, 'プランゾーン', [])
+  }
+  current = put(current, '先攻', 'プランゾーン', '先攻のプラン')
+  return putInZone(current, '先攻', '手札', [instantiate({ id: 'ストラテジー', card: strategy, owner: '先攻' })])
+}
+
+/** ストラテジーをプレイして、`answers` で答えて進めた盤面。 */
+function play(state: DuelState, answers: readonly number[] = []): DuelState {
+  const progress: ActionProgress = applyWithAnswers(state, PLAY, answers)
+  if (progress.kind !== '進んだ') throw new Error('進むはずだった')
+  return progress.state
+}
+
+function shuffled(state: DuelState): DuelState {
+  return play(state)
+}

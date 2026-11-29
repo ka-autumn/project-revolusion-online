@@ -1,5 +1,6 @@
 import {
   DUEL_FORMATS,
+  PLAYERS,
   applyWithAnswers,
   checkCardLimits,
   checkDeckForFormat,
@@ -10,11 +11,14 @@ import {
   perspectiveOf,
   prepareDuel,
   toWire,
+  trackCards,
+  trackingIdOf,
 } from '@revolution/engine'
 import { actionViewOf, choiceViewOf } from '@revolution/cpu'
 import type {
   ActionProgress,
   CardPresentationOf,
+  CardTracking,
   ChoiceAnswer,
   Deck,
   DeckId,
@@ -203,6 +207,13 @@ interface DuelInRoom {
    * いない部屋では最初から動かない。
    */
   readonly random: Random
+  /**
+   * 席ごとの、最後に送った盤面と、その追跡の識別子（ADR-0079）。まだ送っていない席の分は無い。
+   *
+   * 置き場には書かない。立て直した部屋は空で始まり、最初に送る盤面で全部を新しく振る。CPU の席の分も
+   * 持つ（届く先が無いだけで、人の席と同じに扱う）。
+   */
+  readonly tracking: Readonly<Partial<Record<Player, CardTracking>>>
 }
 
 /** 1 つの部屋。 */
@@ -447,6 +458,7 @@ function replay(stored: StoredDuel, source: DeckSource): Replayed {
       // 準備で使った続きから始める。CPU がこの先どう打つかは、立て直す前とは変わる
       // （選ぶのに使った乱数は記録していない）。打たれた手は変わらない。
       random: prepared.random,
+      tracking: {},
     },
     cpu: stored.cpu,
   }
@@ -1057,7 +1069,8 @@ function enter(
 }
 
 /**
- * 入り直した人に、いまの様子を送り直す（ADR-0009）。部屋は変えない。
+ * 入り直した人に、いまの様子を送り直す（ADR-0009）。部屋は、送った盤面の追跡の識別子（ADR-0079）の
+ * ほかは変えない。
  *
  * 盤面は差分ではなく毎回まるごと送っている（`wire.ts`）ので、追いつかせる仕組みは要らない。
  * いまの盤面をもう一度送れば足りる。
@@ -1097,10 +1110,11 @@ function rejoin(
   // 選ぶのを待っているなら、選ぶ人にはその選択が起きている盤面（#142）を、選ばないほうには
   // 戻れる最も前の盤面（ADR-0081）を送り直す。入り直す前に届いたものと同じになる。
   const progress = pendingProgress(duel)
-  const sent = progress === undefined ? boards(duel) : boardsWhileChoosing(duel, progress)
+  const sent =
+    progress === undefined ? boards(duel, undefined, [seat]) : boardsWhileChoosing(duel, progress, [seat])
 
   return {
-    rooms,
+    rooms: withRoom(rooms, { ...room, duel: sent.duel }),
     deliveries: [
       {
         to: participant,
@@ -1112,7 +1126,7 @@ function rejoin(
           own: names(participant),
         },
       },
-      ...sent.filter((delivery) => delivery.to === participant),
+      ...sent.deliveries,
       ...pendingChoice(duel, seat),
     ],
     // 入り直しは、その人に送り直しているだけである。新しく起きたことは何も無い。
@@ -1201,9 +1215,11 @@ function start(
     seats: prepared.first === 0 ? { 先攻: waiting, 後攻: joining } : { 先攻: joining, 後攻: waiting },
     pending: undefined,
     random: prepared.random,
+    tracking: {},
   }
+  const opening = boards(duel)
   // 席に着いたので、選びかけの預かりものは要らない。デッキはもう盤面の中にある。
-  const seated: Room = { ...room, participants: [waiting, joining], duel, deck: undefined }
+  const seated: Room = { ...room, participants: [waiting, joining], duel: opening.duel, deck: undefined }
 
   return {
     rooms: withRoom(rooms, seated),
@@ -1219,7 +1235,7 @@ function start(
           own: names(to),
         } as const,
       })),
-      ...boards(duel),
+      ...opening.deliveries,
     ],
     // ここから先の手を書き足していく先ができる（ADR-0018）。デッキは識別子の並びだけ残す
     // ——カードそのものは非公開で（ADR-0002）、置き場に持ち込めない。席の順で並べる
@@ -1282,21 +1298,50 @@ function seats(duel: DuelInRoom): readonly (readonly [Player, ParticipantId])[] 
  * `showing` は、送る盤面をプレイヤーごとに差し替えるためにある。選ぶのを待っている間の指定は
  * `boardsWhileChoosing` が持つ。差し替えるのは送るものだけで、`duel.state` は動かさない。
  * やり直しの起点がそこにある。
+ *
+ * カードには、席ごとの追跡の識別子を付ける（ADR-0079）。比べる先はその席に最後に送った盤面なので、
+ * 返す `duel` は送った分を書き換えたものになる。呼ぶ側はそれを部屋に残す。`recipients` に無い席には
+ * 送らず、識別子も進めない。
  */
-function boards(duel: DuelInRoom, showing: (player: Player) => DuelState = () => duel.state): readonly Delivery[] {
+function boards(
+  duel: DuelInRoom,
+  showing: (player: Player) => DuelState = () => duel.state,
+  recipients: readonly Player[] = PLAYERS,
+): Sending {
   const actions = duel.pending === undefined ? legalActions(duel.state) : []
 
-  return seats(duel).map(([player, to]) => ({
-    to,
-    message: {
-      kind: '盤面',
-      perspective: toWire(perspectiveOf(showing(player), player), duel.presentationOf),
-      actions: player === duel.state.turn.priority ? actions : [],
-      // 放棄したら何が起きるかは、進行中の盤面ではなく確定した盤面から決まる。押すのは
-      // これから（`duel.state` に対して）だからである（#130）。
-      passOutcome: passOutcome(duel.state),
+  const sent = seats(duel)
+    .filter(([player]) => recipients.includes(player))
+    .map(([player, to]) => {
+      const board = showing(player)
+      const tracking = trackCards(duel.tracking[player], board, player)
+      const delivery: Delivery = {
+        to,
+        message: {
+          kind: '盤面',
+          perspective: toWire(perspectiveOf(board, player, trackingIdOf(tracking)), duel.presentationOf),
+          actions: player === duel.state.turn.priority ? actions : [],
+          // 放棄したら何が起きるかは、進行中の盤面ではなく確定した盤面から決まる。押すのは
+          // これから（`duel.state` に対して）だからである（#130）。
+          passOutcome: passOutcome(duel.state),
+        },
+      }
+      return { player, tracking, delivery }
+    })
+
+  return {
+    duel: {
+      ...duel,
+      tracking: { ...duel.tracking, ...Object.fromEntries(sent.map(({ player, tracking }) => [player, tracking])) },
     },
-  }))
+    deliveries: sent.map(({ delivery }) => delivery),
+  }
+}
+
+/** 盤面を送るもの（`boards`）と、送った後の部屋のデュエル。 */
+interface Sending {
+  readonly duel: DuelInRoom
+  readonly deliveries: readonly Delivery[]
 }
 
 /** 行動の途中で、選んでほしいと言っているところ（`applyWithAnswers`）。 */
@@ -1314,9 +1359,9 @@ type Choosing = Extract<ActionProgress, { kind: '選んでほしい' }>
  * 誰が選んでいるかは参照しない。CPU が選ぶ時も同じに止める。CPU が答えを戻さないのは今の CPU の
  * 実装によるもので、仕組みとして決定してはいないためである（ADR-0081）。
  */
-function boardsWhileChoosing(duel: DuelInRoom, progress: Choosing): readonly Delivery[] {
+function boardsWhileChoosing(duel: DuelInRoom, progress: Choosing, recipients?: readonly Player[]): Sending {
   const held = earliestReturnableBoard(duel, progress)
-  return boards(duel, (player) => (player === progress.choice.player ? progress.board : held))
+  return boards(duel, (player) => (player === progress.choice.player ? progress.board : held), recipients)
 }
 
 /**
@@ -1449,8 +1494,8 @@ function rewind(rooms: Rooms, participant: ParticipantId, how: Rewind): RoomOutc
   }
   if (!choice.mayGoBack) return refuse(rooms, participant, noGoBackReason(duel, pending))
 
-  const cleared: DuelInRoom = { ...duel, pending: undefined }
-  return { rooms: withRoom(rooms, { ...room, duel: cleared }), deliveries: boards(cleared), records: [] }
+  const cleared = boards({ ...duel, pending: undefined })
+  return { rooms: withRoom(rooms, { ...room, duel: cleared.duel }), deliveries: cleared.deliveries, records: [] }
 }
 
 /**
@@ -1469,11 +1514,12 @@ function advance(rooms: Rooms, room: Room, duel: DuelInRoom, pending: PendingAct
   if (progress.kind === '選んでほしい') {
     const choice = progress.choice
     const waiting: DuelInRoom = { ...duel, pending: { ...pending, player: choice.player } }
+    // 答えが増えれば進む先も戻れる盤面も変化するので、毎回送り直す。
+    const sent = boardsWhileChoosing(waiting, progress)
     return {
-      rooms: withRoom(rooms, { ...room, duel: waiting }),
+      rooms: withRoom(rooms, { ...room, duel: sent.duel }),
       deliveries: [
-        // 答えが増えれば進む先も戻れる盤面も変化するので、毎回送り直す。
-        ...boardsWhileChoosing(waiting, progress),
+        ...sent.deliveries,
         // 盤面より後に送る。 受け取った側は盤面が届くと選択を畳む（`session.ts`）ので、
         // 先に送ると選んでほしいことが消える。`rejoin` も同じ順で送っている。
         { to: waiting.seats[choice.player], message: { kind: '選んでほしい', choice } },
@@ -1484,10 +1530,10 @@ function advance(rooms: Rooms, room: Room, duel: DuelInRoom, pending: PendingAct
     }
   }
 
-  const advanced: DuelInRoom = { ...duel, state: progress.state, pending: undefined }
+  const advanced = boards({ ...duel, state: progress.state, pending: undefined })
   return {
-    rooms: withRoom(rooms, { ...room, duel: advanced }),
-    deliveries: boards(advanced),
+    rooms: withRoom(rooms, { ...room, duel: advanced.duel }),
+    deliveries: advanced.deliveries,
     // 行動が終わったところで、1 手として書く（ADR-0008、ADR-0018）。ここまでの答えは
     // もう戻せないので、これが確定した 1 手である。
     records: [{ kind: '打たれた', code: room.code, action: pending.action, answers: pending.answers }],
