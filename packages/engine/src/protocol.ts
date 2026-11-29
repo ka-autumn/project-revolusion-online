@@ -610,17 +610,24 @@ export interface WireChoice {
   /**
    * この行動を戻せるか。`ひとつ戻る` と `取り消す` の両方にかかる（#142）。
    *
-   * 行動を始めてから新しく見えたものがあれば戻せない。 見てから取り消して別の手を打てる
-   * ことになり、山札の 1 番上を覗く手立てになってしまう。盤面そのものは答えを捨てて適用し
-   * 直せば戻る（ADR-0008）ので、戻せないのは知ってしまったことだけである。
+   * 次のどれかに当たれば戻せない。
    *
-   * 何と比べて「新しく」見えたかは、取り消せるかで変わる（ADR-0052）。取り消せる人（`mayCancel`）は
-   * 行動を始める前の盤面と、取り消せない人（行動していない側と、その答えの後の行動した側）は、いま続けて
-   * 答えている分の最初の選択が出た盤面と比べる。取り消せない人は、答え始める前に見えたものを、戻っても
-   * 見なかったことにはできないので、答え始めた後に見えたものだけで足りる。
+   * - 新しく見えたものがある。その後に見えなくなっても同じである。見てから取り消して別の手を
+   *   打てることになり、山札の 1 番上を覗く手立てになってしまう。
+   * - 相手の手札を見た・見せた、または山札を読んだ（ADR-0041・ADR-0042）。相手の手札を見て選ぶ
+   *   選択そのものも含む（ADR-0069）。
+   * - 山札をシャッフルした。シャッフルは通常は戻せない操作なので、新しく見えたものが無くても
+   *   戻せない。
+   *
+   * どこから後のことで判定するかは、取り消せるかで異なる（ADR-0052）。取り消せる人（`mayCancel`）は
+   * 行動を始める前の盤面と比べる。取り消せない人（行動していない側と、その答えの後の行動した側）は、
+   * いま続けて答えている分の最初の選択が起きた盤面と比べる。取り消せない人は、答え始める前に見えた
+   * ものを、戻っても見なかったことにはできないので、答え始めた後のことだけで足りる。
    *
    * 答えが 1 つ以上あっても閉じる。手前の選択が「めくるかどうか」を左右していた場合、そこまで
    * 戻れば見たうえでめくらずに済ませられるためである。
+   *
+   * 偽になる理由（見たか、シャッフルしたか）はここに含めない。断る時に `goBackBlocker` で取得する。
    *
    * これは画面のためだけの値ではない。 断るのはサーバである（ADR-0010、`room.ts` の
    * `rewind`）。ここに載せるのは、押せないボタンを出させないためである。
@@ -1049,6 +1056,7 @@ interface ChoiceNeeded {
   readonly kind: typeof CHOICE_NEEDED
   readonly choice: WireChoice
   readonly board: DuelState
+  readonly blocker: GoBackBlocker | undefined
 }
 
 function isChoiceNeeded(thrown: unknown): thrown is ChoiceNeeded {
@@ -1172,17 +1180,26 @@ function describeCandidate(
 }
 
 /**
- * 選んでほしいことを、送れる形にする。
+ * 戻れない理由（ADR-0052・#142）。`見た` は、見てはいけないはずのものを新しく見たこと、
+ * `シャッフルした` は、山札をシャッフルしたことである。両方に当たる時は `見た` にする。見たことの
+ * ほうが、戻せない主な理由のためである。
+ */
+export type GoBackBlocker = '見た' | 'シャッフルした'
+
+/**
+ * その選択から戻れない理由。戻れるなら `undefined`。
  *
- * 見えているかどうかはその選択が起きている盤面（`board`）で判定する。選ぶ人が見るのも
- * その盤面である（#142）ので、候補の説明と食い違わない。
- *
- * 戻れるかどうかも、そこと比べる先の盤面（`started`）を見比べて決める。比べる先は、取り消せる人
- * （`mayCancel`）なら行動を始める前の盤面、取り消せない人なら、その人が続けて答え始めた時の盤面である
- * （ADR-0052）。取り消せない人は、答え始める前に見えたものを、戻っても見なかったことにできないためで、
- * 戻せるかを分けるのは、答え始めた後に見えたものだけである。新しく見えたものが 1 枚でもあれば
- * 戻せない。 見てから取り消せると、山札の 1 番上を覗く手立てになる。
+ * 戻れるかどうかは、比べる先の盤面（`started`）より後に起きたことで判定する。
+ * 比べる先は、取り消せる人（`mayCancel`）なら行動を始める前の盤面、取り消せない人なら、その人が
+ * 続けて答え始めた時の盤面である（ADR-0052）。取り消せない人は、答え始める前に見えたものを、
+ * 戻っても見なかったことにできないためで、戻せるかを分けるのは、答え始めた後のことだけである。
+ * 新しく見えたものが 1 枚でもあれば戻せない。見てから取り消せると、山札の 1 番上を覗く手立てになる。
  * 見えるようになったかを決めるのは射影ひとつ（`perspective.ts` の `visibleIdsOf`）である。
+ *
+ * 新しく見えたかは、いまの盤面と、比べる先の盤面より後に積まれたログの見え方（`log.ts` の
+ * `RecordedEvent.seenBy`）の両方で判定する。いまの盤面だけだと、見えたカードが山札へ戻った後は
+ * 何も見ていないことになる。選択の盤面を順に比べる方法では、選択を挟まずに見えて隠れたカードを
+ * 取りこぼす。いまの盤面を比べるのは、ログに名指しされずに見えるようになったカードのためである。
  *
  * 見たことのある選択も戻せない（ADR-0041）。盤面の見え方は変わらないので、見えるように
  * なったかでは決められない。確認の選択そのもの（相手の手札を見て選ぶ選択を含む。見たことのログは
@@ -1191,12 +1208,48 @@ function describeCandidate(
  * （`isRevealingHidden`、ADR-0042・ADR-0052）があるかで決める。0 枚なら何も見えて
  * いないので、戻せる。
  *
+ * 比べる先の盤面より後に山札をシャッフルしていても戻せない。シャッフルは通常は戻せない操作だから
+ * で、新しく見えたものがあるかとは別の条件である。
+ */
+function blockerSince(
+  board: DuelState,
+  started: DuelState,
+  player: Player,
+  purpose: ChoicePurpose,
+): GoBackBlocker | undefined {
+  const visible = visibleIdsOf(board, player)
+  const before = visibleIdsOf(started, player)
+  // 比べる先の盤面より後に起きたこと。山札へ戻るなどして、いまは見えないカードを見たかは、ここに残る。
+  const since = board.log.slice(started.log.length)
+  const seenSince = since.flatMap(({ seenBy }) => seenBy[player])
+  // 相手の手札を見て選ぶ選択（ADR-0069）も、見た選択そのものなので戻せない。見たことは答えの後に積まれる
+  // ため、ログでは判定できず、目的で判定する。
+  const looked =
+    purpose === '見たカードの確認' ||
+    purpose === '相手の手札から選ぶ' ||
+    since.some(({ event }) => isRevealingHidden(event))
+  if (looked || ![...visible, ...seenSince].every((card) => before.has(card))) return '見た'
+
+  const shuffled = since.some(
+    ({ event }) => event.kind === '命令を実行した' && event.instruction.kind === '山札をシャッフルする',
+  )
+  return shuffled ? 'シャッフルした' : undefined
+}
+
+/**
+ * 選んでほしいことを、送れる形にする。
+ *
+ * 見えているかどうかはその選択が起きている盤面（`board`）で判定する。選ぶ人が見るのも
+ * その盤面である（#142）ので、候補の説明と食い違わない。
+ *
+ * 戻れるかは、呼ぶ側が `blockerSince` で判定して渡す。
+ *
  * 発生源（`source`）も同じ盤面から見る。見えていなければ落とす（#122）。見えていない
  * カードの識別子を渡さないのは候補と同じ扱いである。
  */
 function describeChoice(
   board: DuelState,
-  started: DuelState,
+  blocker: GoBackBlocker | undefined,
   candidates: readonly unknown[],
   player: Player,
   purpose: ChoicePurpose,
@@ -1209,17 +1262,10 @@ function describeChoice(
   may: ChoiceMay | undefined,
 ): WireChoice {
   const visible = visibleIdsOf(board, player)
-  const before = visibleIdsOf(started, player)
   // 見せる一覧に載ったカードは、その選択の中では選ぶ人に見えているものとして送る（ADR-0042）。
   // 山札のカードが候補になる時、候補を位置のない「見えていない」で送ると、見ているものと記述が
   // 食い違う。戻れるかの判定には使わない（見せたことは、ログで見分ける）。
   const seen = shown === undefined ? visible : new Set([...visible, ...shown.map(({ id }) => id)])
-  // 相手の手札を見て選ぶ選択（ADR-0069）も、見た選択そのものなので戻せない。見たことは答えの後に積まれる
-  // ため、ログでは判定できず、目的で判定する。
-  const looked =
-    purpose === '見たカードの確認' ||
-    purpose === '相手の手札から選ぶ' ||
-    board.log.slice(started.log.length).some(({ event }) => isRevealingHidden(event))
   return {
     player,
     purpose,
@@ -1227,7 +1273,7 @@ function describeChoice(
     mayDecline,
     answered,
     mayCancel,
-    mayGoBack: !looked && [...visible].every((card) => before.has(card)),
+    mayGoBack: blocker === undefined,
     candidates: candidates.map((candidate) => describeCandidate(candidate, purpose, seen, board, player)),
     ...(shown === undefined ? {} : { shown: describeAllShown(shown, candidates) }),
     ...(series === undefined ? {} : { series }),
@@ -1295,6 +1341,31 @@ export function applyWithAnswers(
   action: LegalAction,
   answers: readonly ChoiceAnswer[],
 ): ActionProgress {
+  return runWithAnswers(state, action, answers).progress
+}
+
+/**
+ * その答えの並びで止まった選択から、戻れない理由。戻れる時と、選択を待っていない時は
+ * `undefined`。引数は `applyWithAnswers` と同じで、`WireChoice.mayGoBack` が偽になるのは、これが
+ * 値を返す時である。
+ *
+ * 戻る操作を断る側が、断る理由を選ぶために使う。盤面の並びに含めず、聞かれた時にやり直して判定する
+ * （ADR-0008）。
+ */
+export function goBackBlocker(
+  state: DuelState,
+  action: LegalAction,
+  answers: readonly ChoiceAnswer[],
+): GoBackBlocker | undefined {
+  return runWithAnswers(state, action, answers).blocker
+}
+
+/** 答えの並びで行動を適用し、進み具合と、止まった選択から戻れない理由を返す。 */
+function runWithAnswers(
+  state: DuelState,
+  action: LegalAction,
+  answers: readonly ChoiceAnswer[],
+): { readonly progress: ActionProgress; readonly blocker?: GoBackBlocker | undefined } {
   let remaining = answers
   // 答えた人の並び。行動の途中で選ぶ人が替わるので（ADR-0052）、答えた数だけでなく、誰が答えたかを
   // 毎回、答えの並びから数える。記録に答えた人は残らない（ADR-0018）が、誰に聞くかはエンジンが同じに
@@ -1327,8 +1398,11 @@ export function applyWithAnswers(
       const mayCancel = player === actor && answeredBy.every((who) => who === actor)
       // 取り消せる人は、行動を始める前の盤面と比べる。取り消せない人は、続けて答え始めた盤面と比べる。
       const base = mayCancel ? state : (runStart.board ?? state)
-      const choice = describeChoice(board, base, candidates, player, purpose, mayDecline, run, mayCancel, source, shown, series, may)
-      throw { kind: CHOICE_NEEDED, choice, board } satisfies ChoiceNeeded
+      const blocker = blockerSince(board, base, player, purpose)
+      const choice = describeChoice(
+        board, blocker, candidates, player, purpose, mayDecline, run, mayCancel, source, shown, series, may,
+      )
+      throw { kind: CHOICE_NEEDED, choice, board, blocker } satisfies ChoiceNeeded
     }
 
     remaining = rest
@@ -1348,9 +1422,11 @@ export function applyWithAnswers(
     // 知らない盤面になる。
     if (remaining.length > 0) throw new Error(`行動が終わっても答えが余った: ${remaining.length} 個`)
 
-    return { kind: '進んだ', state: advanced }
+    return { progress: { kind: '進んだ', state: advanced } }
   } catch (thrown) {
-    if (isChoiceNeeded(thrown)) return { kind: '選んでほしい', choice: thrown.choice, board: thrown.board }
+    if (isChoiceNeeded(thrown)) {
+      return { progress: { kind: '選んでほしい', choice: thrown.choice, board: thrown.board }, blocker: thrown.blocker }
+    }
 
     throw thrown
   }

@@ -152,7 +152,7 @@ export interface ChoiceMay {
  * `board` は**その選択が起きている盤面**である。行動が終わるまで盤面は確定しない（ADR-0008）
  * ので、選ぶ人に見せてよいのはこれであって、行動を始める前の盤面ではない（#142）。戻れるか
  * どうかもここから決まる——行動を始めてから新しく見えたものがあれば、見たうえで取り消せて
- * しまうので戻せない（`protocol.ts` の `describeChoice`）。
+ * しまうので戻せない（`protocol.ts` の `blockerSince`）。
  *
  * `source` は**選ばせている当のカード**である（#122）。`purpose` は種類しか言えず、効果が
  * 選ばせる場面はどれも `効果の対象` になる（何のための対象かはカードのテキストが決めることで、
@@ -364,7 +364,7 @@ function apply(
       const shownCards = listed.length === 0 ? undefined : listed
 
       // 支配者の手札を相手に見せる（ADR-0052）。見せたことは、聞く前にログへ積む——戻れるかを決める
-      // 判定が、積まれたログを見るためである（`protocol.ts` の `describeChoice`）。0 枚でも積む。
+      // 判定が、積まれたログを見るためである（`protocol.ts` の `blockerSince`）。0 枚でも積む。
       const revealsHand = asksOpponent && instruction.shown !== undefined
       const board = revealsHand
         ? record(state, {

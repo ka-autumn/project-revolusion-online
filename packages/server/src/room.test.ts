@@ -152,6 +152,25 @@ const SHUFFLING: Card = defineStrategy({
 const SHUFFLING_DECKS = deckSource({ ...CARDS, 'TEST-S': SHUFFLING })
 
 /**
+ * 山札をシャッフルしてから 2 度選ばせるストラテジー。新しく見えるものは無く、シャッフルだけで
+ * 戻れなくなる場面を作成する（ADR-0052）。
+ */
+const SHUFFLE_THEN_CHOOSING_NAME = 'テスト・部屋の混ぜて選ぶ'
+
+const SHUFFLE_THEN_CHOOSING: Card = defineStrategy({
+  name: SHUFFLE_THEN_CHOOSING_NAME,
+  level: 0,
+  effect: function* () {
+    yield* shuffleLibrary()
+    yield* choose(['ア', 'イ'])
+    yield* choose(['ウ', 'エ'])
+  },
+})
+
+/** 2 度選ばせるストラテジーを、混ぜてから選ばせるものに差し替えたまとまり。ほかは同じ。 */
+const SHUFFLE_THEN_CHOOSING_DECKS = deckSource({ ...CARDS, 'TEST-S': SHUFFLE_THEN_CHOOSING })
+
+/**
  * 味方を選び、相手に 2 枚捨てさせ、また選ぶストラテジー（ADR-0052）。1 つの行動の中で選ぶ人が
  * 行動した側 → 相手 → 行動した側と入れ替わる場面を作る。
  */
@@ -237,11 +256,7 @@ const WITTY_DECKS = deckSource({ ...CARDS, 'TEST-S': WITTY })
 
 /**
  * 山札の 1 番上を捨札へ置いて選ばせ、そのカードを山札の 1 番下に戻してから、また選ばせるストラテジー。
- * 見えたカードが山札へ戻ると、エンジンがまた戻れると判定する場面を作成する。これはエンジンの
- * 既知の穴で、別の PR でエンジン側を直す。このカードを使うテストの前提は今のエンジンの挙動に
- * 依存している。エンジンを直したら書き直す。
- *
- * この状態で取り消すと、選ばないほうのプレイヤーの盤面はまだ巻き戻る。
+ * 2 つ目の選択の時点では、一度見えたカードは山札にあって、誰からも見えない。
  */
 const HIDING_NAME = 'テスト・部屋の戻して隠す'
 
@@ -1114,6 +1129,19 @@ describe('見てしまったら戻れない', () => {
   })
 })
 
+/** ADR-0052・#142。シャッフルは戻せない。断る理由は、見たためではなくシャッフルしたためと届く。 */
+describe('シャッフルしたら戻れない', () => {
+  it.each([['取り消す'], ['ひとつ戻る']] as const)('%s を、シャッフルしたことを理由に断る（ADR-0052・#142）', (kind) => {
+    const { outcome, acting } = playingStrategy(SHUFFLE_THEN_CHOOSING_DECKS, SHUFFLE_THEN_CHOOSING_NAME)
+    const second = send(outcome.rooms, acting, { kind: '選ぶ', answer: 0 })
+    expect(choiceOf(second.deliveries, acting)).toMatchObject({ answered: 1, mayCancel: true, mayGoBack: false })
+
+    const refused = send(second.rooms, acting, { kind })
+
+    expect(to(refused.deliveries, acting)).toEqual([{ kind: '行えなかった', reason: 'シャッフルしたので戻れない' }])
+  })
+})
+
 /**
  * ADR-0081。選ぶ人が答えを戻せる間（ADR-0052）は、選ばないほうのプレイヤーに途中の盤面を送らず、
  * 選ぶ人が戻れる最も前の盤面を送る。選ぶ人には、その選択が起きている盤面を送る（#142）。
@@ -1161,24 +1189,29 @@ describe('選ばないほうのプレイヤーに送る盤面（ADR-0081）', ()
     expect(actionsOf(outcome.deliveries, other)).toEqual([])
   })
 
-  // このテストの前提は今のエンジンの挙動に依存している。エンジンを直したら書き直す。
-  it('エンジンがまた戻れると誤って判定しても、ひとつ戻る・入り直しでは、最後に戻れなかった選択の盤面が届く（ADR-0081）', () => {
-    const { outcome, acting } = playingStrategy(HIDING_DECKS, HIDING_NAME)
+  it('見えたカードが山札へ戻った後も戻れず、選ばないほうの盤面は巻き戻らない（ADR-0052・ADR-0081・#142）', () => {
+    const { outcome, acting, before } = playingStrategy(HIDING_DECKS, HIDING_NAME)
     const other = otherOf(acting)
     expect(choiceOf(outcome.deliveries, acting).mayGoBack).toBe(false)
 
     const second = send(outcome.rooms, acting, { kind: '選ぶ', answer: 0 })
 
-    expect(choiceOf(second.deliveries, acting)).toMatchObject({ answered: 1, mayGoBack: true })
-    // 前提: 選ぶ人の盤面は進んでいる（見えていたカードが山札へ戻った）。
-    expect(boardOf(second.deliveries, acting)).not.toEqual(boardOf(outcome.deliveries, acting))
-    expect(boardOf(second.deliveries, other)).toEqual(boardOf(outcome.deliveries, other))
+    expect(choiceOf(second.deliveries, acting)).toMatchObject({ answered: 1, mayCancel: true, mayGoBack: false })
+    // 前提: 見えていたカードは山札へ戻っていて、盤面は 1 つ目の選択より進んでいる。
+    const actor = boardOf(second.deliveries, acting).viewer
+    const received = boardOf(second.deliveries, other)
+    expect(received.zones[actor].捨札).toHaveLength(latestBoard(before.deliveries, other).zones[actor].捨札.length)
+    expect(received).not.toEqual(boardOf(outcome.deliveries, other))
 
-    const back = send(second.rooms, acting, { kind: 'ひとつ戻る' })
-    expect(boardOf(back.deliveries, other)).toEqual(boardOf(outcome.deliveries, other))
+    for (const kind of ['ひとつ戻る', '取り消す'] as const) {
+      const refused = send(second.rooms, acting, { kind })
+
+      expect(to(refused.deliveries, acting)).toEqual([{ kind: '行えなかった', reason: '見てしまったので戻れない' }])
+      expect(to(refused.deliveries, other)).toEqual([])
+    }
 
     const again = send(second.rooms, other, entering(CODE))
-    expect(boardOf(again.deliveries, other)).toEqual(boardOf(outcome.deliveries, other))
+    expect(boardOf(again.deliveries, other)).toEqual(received)
   })
 
   it('行動が確定したら、確定した盤面と行える手が届く（ADR-0081）', () => {

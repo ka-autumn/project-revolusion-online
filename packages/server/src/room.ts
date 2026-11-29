@@ -3,6 +3,7 @@ import {
   applyWithAnswers,
   checkCardLimits,
   checkDeckForFormat,
+  goBackBlocker,
   hasEnded,
   legalActions,
   passOutcome,
@@ -1325,10 +1326,8 @@ function boardsWhileChoosing(duel: DuelInRoom, progress: Choosing): readonly Del
  * 選択に着いたら、その盤面である。続けて答え始めた選択（`answered` が 0）まで着いたら、取り消せる
  * 人（`mayCancel`）は行動を始める前の盤面、取り消せない人は、その選択の盤面である（ADR-0052）。
  *
- * 見えたカードが山札へ戻ると、戻れない選択の後でも、エンジンがまた戻れると判定する。これは
- * エンジンの既知の穴で、別の PR でエンジン側を直す。それまでは、最後に戻れなかった選択で
- * さかのぼるのをやめる。そこの盤面は、選ばないほうにすでに送っているためである。ただし、その状態で
- * 取り消す（`rewind`）と、選ばないほうの盤面はまだ巻き戻る。
+ * エンジンは、見えたカードが山札へ戻った後も戻れないと判定するので、通常は、戻れない選択の後に
+ * 戻れる選択は来ない。それでも念のため、戻れない選択に着いたら、そこでさかのぼるのをやめる。
  *
  * 選択の盤面は、答えの並びを前から当て直せば再現できる（ADR-0008）ので、送った盤面は覚えて
  * おかない。入り直しにも同じものを送れる。
@@ -1391,6 +1390,12 @@ function answer(rooms: Rooms, participant: ParticipantId, chosen: ChoiceAnswer):
   return advance(rooms, room, duel, { ...pending, answers: [...pending.answers, chosen] })
 }
 
+/** 戻れない選択で戻ろうとした人に伝える理由。どちらに当たるかはエンジンに聞く。 */
+function noGoBackReason(duel: DuelInRoom, pending: NonNullable<DuelInRoom['pending']>): string {
+  const blocker = goBackBlocker(duel.state, pending.action, pending.answers)
+  return blocker === 'シャッフルした' ? 'シャッフルしたので戻れない' : '見てしまったので戻れない'
+}
+
 /** どこまで戻すか。 */
 type Rewind = 'ひとつ' | 'すべて'
 
@@ -1401,10 +1406,12 @@ type Rewind = 'ひとつ' | 'すべて'
  * やり直す形なので、行動が終わるまで `duel.state` は動かない。貯めた答えを捨てれば、行動を
  * 始める前と同じ盤面がそこにある。取り消すために巻き戻す仕組みは要らない。
  *
- * 見たものを見なかったことにはできないので、戻せるかどうかは `protocol.ts` の `describeChoice`
+ * 見たものを見なかったことにはできないので、戻せるかどうかは `protocol.ts` の `blockerSince`
  * （`mayGoBack`）が決める。比べる先は、取り消せる人なら行動を始める前の盤面、取り消せない人なら続けて
- * 答え始めた時の盤面で、そこから新しく見えたものがあるか、相手の手札を見たこと・見せたことと山札を読んだこと
- * （ADR-0041・ADR-0042・ADR-0052）がログにあれば、戻せない。ここは、それをそのまま尋ねて従うだけである。
+ * 答え始めた時の盤面である。そこから新しく見えたもの（その後に見えなくなったものも含む）があるか、
+ * 相手の手札を見たこと・見せたことと山札を読んだこと（ADR-0041・ADR-0042・ADR-0052）か、
+ * 山札のシャッフルがログにあれば、戻せない。断る理由（見たか、シャッフルしたか）もエンジンが
+ * 決定する（`protocol.ts` の `goBackBlocker`）。ここは、それをそのまま尋ねて従うだけである。
  *
  * 続けて答えた数が 0 なら、`ひとつ` でも行動そのものを取り消す。戻る先が無いためである。ただし取り消せる
  * のは、行動した側が、行動していない側の答えを受け取る前だけである（`mayCancel`、ADR-0052）。
@@ -1418,18 +1425,18 @@ function rewind(rooms: Rooms, participant: ParticipantId, how: Rewind): RoomOutc
   if (pending === undefined) return refuse(rooms, participant, '選ぶところではない')
   if (seatOf(duel, participant) !== pending.player) return refuse(rooms, participant, '選ぶ人ではない')
 
-  // 戻れるか・取り消せるかを決めるのはエンジンである（`protocol.ts` の `describeChoice`）。ここは
-  // それを尋ねて従うだけで、自分では数えない。 画面に載せる値（`WireChoice`）と、ここで断るかどうかが
-  // 食い違わないための形である（#142、ADR-0052）。選択がもう要らないところまで進んでいれば、戻る話に
-  // ならない。
+  // 戻れるか・取り消せるかを決めるのはエンジンである（`protocol.ts` の `applyWithAnswers`。戻れるかの
+  // 中身は `blockerSince`）。ここはそれを尋ねて従うだけで、自分では数えない。画面に載せる値
+  // （`WireChoice`）と、ここで断るかどうかが食い違わないための形である（#142、ADR-0052）。選択が
+  // もう要らないところまで進んでいれば、戻る話にならない。
   const choice = pendingProgress(duel)?.choice
   if (choice === undefined) return refuse(rooms, participant, '選ぶところではない')
 
   const actor = duel.state.turn.priority
   // 続けて答えた分があれば、`ひとつ` はその直前の答えを戻す。
   if (how === 'ひとつ' && choice.answered > 0) {
-    // 行動を始めてから見てしまったものがあれば、戻せない。
-    if (!choice.mayGoBack) return refuse(rooms, participant, '見てしまったので戻れない')
+    // 戻せないとエンジンが判定したら断る。
+    if (!choice.mayGoBack) return refuse(rooms, participant, noGoBackReason(duel, pending))
 
     return advance(rooms, room, duel, { ...pending, answers: pending.answers.slice(0, -1) })
   }
@@ -1440,7 +1447,7 @@ function rewind(rooms: Rooms, participant: ParticipantId, how: Rewind): RoomOutc
   if (!choice.mayCancel) {
     return refuse(rooms, participant, pending.player === actor ? '相手が答えたので戻れない' : '戻せる答えが無い')
   }
-  if (!choice.mayGoBack) return refuse(rooms, participant, '見てしまったので戻れない')
+  if (!choice.mayGoBack) return refuse(rooms, participant, noGoBackReason(duel, pending))
 
   const cleared: DuelInRoom = { ...duel, pending: undefined }
   return { rooms: withRoom(rooms, { ...room, duel: cleared }), deliveries: boards(cleared), records: [] }
