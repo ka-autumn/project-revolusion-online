@@ -11,6 +11,7 @@ import {
   courage,
   defineTrap,
   defineUnit,
+  drawCards,
   emptyDuelState,
   instantiate,
   passPriority,
@@ -28,6 +29,8 @@ import type {
   CardInstance,
   Chooser,
   DuelState,
+  DuelView,
+  EffectStep,
   LegalAction,
   Phase,
   Player,
@@ -1609,5 +1612,105 @@ describe('戻れるかどうか', () => {
     expectChoice(progress)
     expect(cardsIn(started, '先攻', '捨札')).toEqual([])
     expect(cardsIn(progress.board, '先攻', '捨札').map((each) => each.id)).toEqual(['先攻の山札0'])
+  })
+
+  /**
+   * ADR-0052・#142。行動の中で一度見えたカードは、その後に見えなくなっても、新しく見たことは残る。
+   * いまの盤面を比べるだけでは分からないので、比べる先の盤面より後に積まれたログの見え方で判定する。
+   */
+  describe('見えたカードが山札へ戻った後', () => {
+    const SELF = { id: '戻す役', square: { row: 0, column: 1 } as Square, controller: '先攻' as const }
+
+    /** 捨札の先頭のカードを、山札の 1 番下に戻す。 */
+    function* returnFromDiscard(duel: DuelView) {
+      const [top] = duel.discardPile()
+      if (top !== undefined) yield* placeInZone(top, '山札の1番下に戻す')
+    }
+
+    /** `effect` を持つ能力がバンクで解決を待ち、選ぶ余地があるように敵が 2 枚いる盤面。 */
+    function waitingFor(effect: (duel: DuelView) => EffectStep<void>, discarded: readonly CardInstance[] = []): DuelState {
+      const returner = defineUnit({
+        name: 'テスト・見せて戻す',
+        level: 1,
+        colors: ['赤'],
+        bp: 1000,
+        sp: 1000,
+        abilities: [triggeredAbility('登場した時', effect)],
+      })
+      const base = waitingToReveal()
+      const [triggered] = returner.abilities
+      if (triggered?.kind !== '誘発型能力') throw new Error('誘発型能力のはずだった')
+      const self = { ...SELF, card: returner }
+      const placed = putOnSquare(
+        putInZone(base, '先攻', '捨札', discarded),
+        self.square,
+        instantiate({ id: self.id, card: returner, owner: '先攻' }),
+      )
+
+      return { ...placed, bank: [{ ability: triggered, source: self.id, controller: '先攻', self }] }
+    }
+
+    it('山札の 1 番上を見せて選ばせた後、山札へ戻してから選ばせても、戻れない（ADR-0052・#142）', () => {
+      const started = waitingFor(function* (duel) {
+        yield* placeTopOfLibrary('捨札に置く')
+        yield* choose(duel.enemies())
+        yield* returnFromDiscard(duel)
+        yield* choose(duel.enemies())
+      })
+
+      const first = applyWithAnswers(started, PASS, [])
+      expectChoice(first)
+      expect(first.choice.mayGoBack).toBe(false)
+      const second = applyWithAnswers(started, PASS, [0])
+
+      expectChoice(second)
+      expect(cardsIn(second.board, '先攻', '捨札')).toEqual([])
+      expect(second.choice).toMatchObject({ answered: 1, mayCancel: true, mayGoBack: false })
+    })
+
+    it('選択を挟まずに見せて山札へ戻してから選ばせても、戻れない（ADR-0052・#142）', () => {
+      const started = waitingFor(function* (duel) {
+        yield* placeTopOfLibrary('捨札に置く')
+        yield* returnFromDiscard(duel)
+        yield* choose(duel.enemies())
+      })
+
+      const progress = applyWithAnswers(started, PASS, [])
+
+      expectChoice(progress)
+      expect(cardsIn(progress.board, '先攻', '捨札')).toEqual([])
+      expect(progress.choice.mayGoBack).toBe(false)
+    })
+
+    it('行動を始める前から見えていたカードを山札へ戻しただけなら、戻れる（ADR-0052・#142）', () => {
+      const started = waitingFor(
+        function* (duel) {
+          yield* choose(duel.enemies())
+          yield* returnFromDiscard(duel)
+          yield* choose(duel.enemies())
+        },
+        [card('捨札の札')],
+      )
+
+      const progress = applyWithAnswers(started, PASS, [0])
+
+      expectChoice(progress)
+      expect(cardsIn(progress.board, '先攻', '捨札')).toEqual([])
+      expect(progress.choice.mayGoBack).toBe(true)
+    })
+
+    // 総合ルール 第2部 第21章 4-3。相手の手札は見えないので、相手が引いたカードは選ぶ人に見えない。
+    it('相手にだけ見えるようになったカードがあっても、戻れる（ADR-0052・#142）', () => {
+      const started = waitingFor(function* (duel) {
+        yield* drawCards('後攻', 1)
+        yield* choose(duel.enemies())
+      })
+
+      const progress = applyWithAnswers(started, PASS, [])
+
+      expectChoice(progress)
+      expect(cardsIn(progress.board, '後攻', '手札').map((each) => each.id)).toEqual(['後攻の山札0'])
+      expect(progress.choice.mayGoBack).toBe(true)
+    })
   })
 })

@@ -610,8 +610,8 @@ export interface WireChoice {
   /**
    * この行動を戻せるか。`ひとつ戻る` と `取り消す` の両方にかかる（#142）。
    *
-   * 行動を始めてから新しく見えたものがあれば戻せない。 見てから取り消して別の手を打てる
-   * ことになり、山札の 1 番上を覗く手立てになってしまう。盤面そのものは答えを捨てて適用し
+   * 行動を始めてから新しく見えたものがあれば、その後に見えなくなっても戻せない。 見てから
+   * 取り消して別の手を打てることになり、山札の 1 番上を覗く手立てになってしまう。盤面そのものは答えを捨てて適用し
    * 直せば戻る（ADR-0008）ので、戻せないのは知ってしまったことだけである。
    *
    * 何と比べて「新しく」見えたかは、取り消せるかで変わる（ADR-0052）。取り消せる人（`mayCancel`）は
@@ -1177,12 +1177,17 @@ function describeCandidate(
  * 見えているかどうかはその選択が起きている盤面（`board`）で判定する。選ぶ人が見るのも
  * その盤面である（#142）ので、候補の説明と食い違わない。
  *
- * 戻れるかどうかも、そこと比べる先の盤面（`started`）を見比べて決める。比べる先は、取り消せる人
- * （`mayCancel`）なら行動を始める前の盤面、取り消せない人なら、その人が続けて答え始めた時の盤面である
+ * 戻れるかどうかは、比べる先の盤面（`started`）より後に、新しく見えたものがあるかで判定する。
+ * 比べる先は、取り消せる人（`mayCancel`）なら行動を始める前の盤面、取り消せない人なら、その人が続けて答え始めた時の盤面である
  * （ADR-0052）。取り消せない人は、答え始める前に見えたものを、戻っても見なかったことにできないためで、
  * 戻せるかを分けるのは、答え始めた後に見えたものだけである。新しく見えたものが 1 枚でもあれば
  * 戻せない。 見てから取り消せると、山札の 1 番上を覗く手立てになる。
  * 見えるようになったかを決めるのは射影ひとつ（`perspective.ts` の `visibleIdsOf`）である。
+ *
+ * 新しく見えたかは、いまの盤面と、比べる先の盤面より後に積まれたログの見え方（`log.ts` の
+ * `RecordedEvent.seenBy`）の両方で判定する。いまの盤面だけだと、見えたカードが山札へ戻った後は
+ * 何も見ていないことになる。選択の盤面を順に比べる方法では、選択を挟まずに見えて隠れたカードを
+ * 取りこぼす。いまの盤面を比べるのは、ログに名指しされずに見えるようになったカードのためである。
  *
  * 見たことのある選択も戻せない（ADR-0041）。盤面の見え方は変わらないので、見えるように
  * なったかでは決められない。確認の選択そのもの（相手の手札を見て選ぶ選択を含む。見たことのログは
@@ -1210,6 +1215,9 @@ function describeChoice(
 ): WireChoice {
   const visible = visibleIdsOf(board, player)
   const before = visibleIdsOf(started, player)
+  // 比べる先の盤面より後に起きたこと。山札へ戻るなどして、いまは見えないカードを見たかは、ここに残る。
+  const since = board.log.slice(started.log.length)
+  const seenSince = since.flatMap(({ seenBy }) => seenBy[player])
   // 見せる一覧に載ったカードは、その選択の中では選ぶ人に見えているものとして送る（ADR-0042）。
   // 山札のカードが候補になる時、候補を位置のない「見えていない」で送ると、見ているものと記述が
   // 食い違う。戻れるかの判定には使わない（見せたことは、ログで見分ける）。
@@ -1219,7 +1227,7 @@ function describeChoice(
   const looked =
     purpose === '見たカードの確認' ||
     purpose === '相手の手札から選ぶ' ||
-    board.log.slice(started.log.length).some(({ event }) => isRevealingHidden(event))
+    since.some(({ event }) => isRevealingHidden(event))
   return {
     player,
     purpose,
@@ -1227,7 +1235,7 @@ function describeChoice(
     mayDecline,
     answered,
     mayCancel,
-    mayGoBack: !looked && [...visible].every((card) => before.has(card)),
+    mayGoBack: !looked && [...visible, ...seenSince].every((card) => before.has(card)),
     candidates: candidates.map((candidate) => describeCandidate(candidate, purpose, seen, board, player)),
     ...(shown === undefined ? {} : { shown: describeAllShown(shown, candidates) }),
     ...(series === undefined ? {} : { series }),

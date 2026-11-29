@@ -14,10 +14,22 @@ import {
   passPriority,
   perspectiveOf,
   placeInZone,
+  placeTopOfLibrary,
   putOnSquare,
   wit,
 } from './index.js'
-import type { ActionProgress, CardInstance, Chooser, DuelEvent, DuelState, LegalAction, Player, Square } from './index.js'
+import type {
+  ActionProgress,
+  CardInstance,
+  Chooser,
+  DuelEvent,
+  DuelState,
+  DuelView,
+  EffectStep,
+  LegalAction,
+  Player,
+  Square,
+} from './index.js'
 
 const chooseFirst: Chooser = (candidates) => candidates[0]
 
@@ -330,6 +342,47 @@ describe('取り消せない人が戻れるか', () => {
     expectChoice(progress)
     expect(progress.choice).toMatchObject({ player: '後攻', purpose: '効果の対象', answered: 1 })
     expect(progress.choice.mayGoBack).toBe(false)
+  })
+
+  // ADR-0052・#142。取り消せない人は、続けて答え始めた盤面と比べる。見えて山札へ戻ったカードも、
+  // 答え始めた後に見えたものだけを新しく見たものとする。
+  describe('見えたカードが山札へ戻った後', () => {
+    /** 支配者の山札の 1 番上を捨札へ置き、すぐ山札の 1 番下に戻す。 */
+    function* showAndReturn(duel: DuelView) {
+      yield* placeTopOfLibrary('捨札に置く')
+      const [top] = duel.discardPile()
+      if (top !== undefined) yield* placeInZone(top, '山札の1番下に戻す')
+    }
+
+    const startWith = (effect: (duel: DuelView) => EffectStep<void>) =>
+      mainPhaseWith(defineStrategy({ name: 'テスト・見せて戻して捨てさせる', level: 0, effect }), hand(['A', 'B', 'C', 'D']))
+
+    it('相手が答え始めた後に見えて山札へ戻ったカードがあれば、戻れない（ADR-0052・#142）', () => {
+      const start = startWith(function* (duel) {
+        yield* discardOpponentHand(1)
+        yield* showAndReturn(duel)
+        yield* discardOpponentHand(1)
+      })
+
+      const progress = applyWithAnswers(start, PLAY, [0])
+
+      expectChoice(progress)
+      // 支配者の捨札にあるのは、解決しているストラテジーより前の分だけで、見せたカードは残っていない。
+      expect(cardsIn(progress.board, '先攻', '捨札')).toEqual([])
+      expect(progress.choice).toMatchObject({ player: '後攻', answered: 1, mayCancel: false, mayGoBack: false })
+    })
+
+    it('相手が答え始める前に見えて山札へ戻ったカードは対象にせず、戻れる（ADR-0052・#142）', () => {
+      const start = startWith(function* (duel) {
+        yield* showAndReturn(duel)
+        yield* discardOpponentHand(2)
+      })
+
+      const progress = applyWithAnswers(start, PLAY, [0])
+
+      expectChoice(progress)
+      expect(progress.choice).toMatchObject({ player: '後攻', answered: 1, mayCancel: false, mayGoBack: true })
+    })
   })
 })
 
