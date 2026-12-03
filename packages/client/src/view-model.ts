@@ -848,7 +848,7 @@ export function primaryColorOf(colors: readonly Color[]): Color {
  * カードの面のうち、面を描くのに要る項目だけを取り出した形（ADR-0028）。
  *
  * 盤面のカード（`CardView`）と、デッキ構築のプール・デッキのカードの両方がここから作れる
- * ——`render.ts` の `faceElement`・`poolFaceElement` はこの形だけを見て、面の規則を共有する。
+ * ——`card-face.tsx` の `CardFace`・`PoolCardFace` はこの項目だけを参照して、面の規則を共有する。
  * ユニット・トラップだけが持つ項目（ＢＰ・ＳＰ・移動方向・トリガーアイコン）は、持たない種別
  * では空・`undefined` にする。
  */

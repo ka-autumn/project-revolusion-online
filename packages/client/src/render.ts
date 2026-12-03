@@ -1,13 +1,15 @@
-import { artworkOrigin } from './card-art.js'
-import { makerLogoUrl, makerNameOf, metadataRowsOf, printedSymbolsOf } from './card-metadata.js'
+import { makerNameOf, metadataRowsOf } from './card-metadata.js'
 import type { MakerCatalog } from '@revolution/engine'
 
 import { COLORS, DUEL_FORMATS } from '@revolution/engine'
 import { FOCUS_KEY_ATTRIBUTE, REGION_ATTRIBUTE, type Region, wireBoardKeyboard } from './board-keyboard.js'
 import { highlightedSquares } from './area-highlight.js'
+import { CardFace, LEVEL_ICON_URL, PoolCardFace } from './card-face.js'
+import type { FaceOptions } from './card-face.js'
+import { moveIconElement, starElement } from './card-icons.js'
 import { cardTextParagraphs } from './card-text.js'
+import { renderDetachedElement } from './detached-render.js'
 import { grantedAbilitiesBox, grantedParagraphs, keywordsElement } from './granted-keyword.js'
-import { applyCardArtwork } from './card-art.js'
 import type { AreaPointerStore } from './area-highlight.js'
 import { INITIAL_FOCUS_ATTRIBUTE, ignoreKeyRepeat, onLayerEscape } from './dialog-focus.js'
 import type {
@@ -20,7 +22,6 @@ import type {
   LegalAction,
   MoveDirection,
   OpponentKind,
-  PlanKeyword,
   Player,
   PublicShare,
   PublicShareCard,
@@ -32,8 +33,6 @@ import type {
   ShareKey,
   ShareVisibility,
   Square,
-  TriggerFilter,
-  TriggerIcon,
   WireCandidate,
   WireCardFace,
   WireCardPosition,
@@ -41,14 +40,8 @@ import type {
   WireRestrictionList,
   WireRoomRules,
 } from '@revolution/engine'
-import blackLevelIcon from './assets/level-icons/黒.svg'
+import { h } from 'preact'
 import cardBackMini from './assets/card-back-mini.svg'
-import blueLevelIcon from './assets/level-icons/青.svg'
-import greenLevelIcon from './assets/level-icons/緑.svg'
-import redLevelIcon from './assets/level-icons/赤.svg'
-import whiteLevelIcon from './assets/level-icons/白.svg'
-import reverseStarIcon from './assets/reverse-star.svg'
-import starIcon from './assets/star.svg'
 import {
   DECK_NAME_LIMIT,
   POOL_BATCH,
@@ -114,7 +107,6 @@ import type {
   BoardView,
   CardView,
   FaceFields,
-  ModifiedData,
   Overlay,
   Paged,
   PendingAbilityView,
@@ -132,20 +124,14 @@ import type {
 } from './view-model.js'
 import {
   DECKS_PER_PAGE,
-  appliedMoveIconOf,
-  lostMoveIconOf,
   answersOnlyByDeclining,
   cardInfoRowsOf,
   dimsUnselectable,
-  faceFieldsOf,
   keyOfPosition,
   pagedOf,
   primaryColorOf,
-  printedSquareLabel,
   ROOM_TABS,
   roomListView,
-  triggerFilterText,
-  triggerIconLabel,
   zoneOf,
 } from './view-model.js'
 
@@ -309,16 +295,7 @@ function inRegion<T extends HTMLElement>(node: T, region: Region): T {
   return node
 }
 
-/* ---------- アイコン・カードの面（ADR-0027） ---------- */
-
-/** レベルアイコンの SVG。色ごとに形が違う（開発者が用意した原本をそのまま使う）。 */
-const LEVEL_ICON_URL: Readonly<Record<Color, string>> = {
-  赤: redLevelIcon,
-  黒: blackLevelIcon,
-  青: blueLevelIcon,
-  白: whiteLevelIcon,
-  緑: greenLevelIcon,
-}
+/* ---------- カードの面（ADR-0027） ---------- */
 
 const SVG_NS = 'http://www.w3.org/2000/svg'
 
@@ -329,466 +306,14 @@ function svgElement(tag: string, attributes: Readonly<Record<string, string>>): 
   return node
 }
 
-/**
- * スターアイコン。1 個なら ★ だけ、2 個以上は数字入りの ★（ダブルスター、総合ルール
- * 第2部 第7章 4）にする。持たなければ `undefined`。
- */
-function starElement(count: number, reverse: boolean): HTMLElement | undefined {
-  if (count <= 0) return undefined
-
-  const node = element('span', `star${reverse ? ' star--reverse' : ''}`)
-  node.setAttribute('role', 'img')
-  node.setAttribute('aria-label', `${reverse ? 'リバーススター' : 'スター'} ${count}`)
-  const icon = document.createElement('img')
-  icon.src = reverse ? reverseStarIcon : starIcon
-  icon.alt = ''
-  node.append(icon)
-  if (count >= 2) node.append(element('span', '', String(count)))
-
-  return node
-}
-
-/**
- * ムーブアイコン。動ける向きだけ白く、ほかは暗くする（総合ルール 第2部 第11章）。継続効果が移動方向を置き換えて
- * 失った向き（`lost`、ADR-0071）は、薄い赤の破線で縁取った矢印で残す。
- */
-function moveIconElement(directions: readonly MoveDirection[], lost: readonly MoveDirection[] = []): SVGElement {
-  const on = (direction: MoveDirection): string => (directions.includes(direction) ? '#fff' : '#4a4a4a')
-  const lostStyle = (direction: MoveDirection): Record<string, string> =>
-    lost.includes(direction)
-      ? { stroke: '#ffb3b3', 'stroke-width': '0.55', 'stroke-dasharray': '0.9 0.7', 'stroke-linejoin': 'round' }
-      : {}
-  const svg = svgElement('svg', {
-    class: 'move-icon',
-    viewBox: '0 0 20 20',
-    role: 'img',
-    'aria-label': `ムーブアイコン：${directions.join('・')}${lost.length > 0 ? `（失った向き：${lost.join('・')}）` : ''}`,
-  })
-  svg.append(
-    svgElement('path', { d: 'M10 0.6 19.4 10 10 19.4 0.6 10Z', fill: '#2a2a2a', stroke: '#fff', 'stroke-width': '0.8' }),
-    svgElement('path', { d: 'M10 2.6 12.4 6H7.6Z', fill: on('上'), ...lostStyle('上') }),
-    svgElement('path', { d: 'M10 17.4 12.4 14H7.6Z', fill: on('下'), ...lostStyle('下') }),
-    svgElement('path', { d: 'M2.6 10 6 7.6V12.4Z', fill: on('左'), ...lostStyle('左') }),
-    svgElement('path', { d: 'M17.4 10 14 7.6V12.4Z', fill: on('右'), ...lostStyle('右') }),
-    svgElement('circle', { cx: '10', cy: '10', r: '2.6', fill: '#c81c1c', stroke: '#fff', 'stroke-width': '0.6' }),
-  )
-
-  return svg
-}
-
-/** 角の丸い長方形 1 つ。トリガーアイコンの図を組み立てる時に使う。 */
-function iconRect(x: number, y: number, width: number, height: number, attributes: Readonly<Record<string, string>>): SVGElement {
-  return svgElement('rect', {
-    x: String(x),
-    y: String(y),
-    width: String(width),
-    height: String(height),
-    rx: '0.6',
-    ...attributes,
-  })
-}
-
-/** トリガーアイコンの図の中に書く文字。幅に収まらなければ、`maxWidth` に詰める。 */
-function iconText(text: string, x: number, y: number, size: number, maxWidth: number): SVGElement {
-  // 全角は文字の高さと同じ幅、半角は 6 割として、書いた時の幅を見積もる。
-  const natural = [...text].reduce((sum, char) => sum + ((char.codePointAt(0) ?? 0) > 255 ? size : size * 0.6), 0)
-  const node = svgElement('text', {
-    x: String(x),
-    y: String(y),
-    'font-size': String(size),
-    'font-weight': '500',
-    'font-family': 'sans-serif',
-    fill: '#fff',
-    textLength: String(Math.min(natural, maxWidth)),
-    lengthAdjust: 'spacingAndGlyphs',
-  })
-  node.textContent = text
-
-  return node
-}
-
-/** 暗い地の左上に書く「Attack」「Smash」の文字と、地そのもの。印刷されたアイコンの枠である。 */
-function iconBackground(caption: string, captionWidth: number): readonly SVGElement[] {
-  return [
-    svgElement('rect', { x: '0', y: '0', width: '20.6', height: '20.6', rx: '1.4', fill: '#4a4440' }),
-    iconText(caption, 1, 4, 2.7, captionWidth),
-  ]
-}
-
-/** 印刷されたカードの絵。縦横どちらにも使う。枠は青、帯は灰色。 */
-function iconCard(x: number, y: number, width: number, height: number): SVGElement {
-  return iconRect(x, y, width, height, { fill: '#fff', stroke: '#2a4fb0', 'stroke-width': '0.5' })
-}
-
-/** カードの絵の中の帯（カードの下端か上端を示す灰色の筋）。 */
-function iconBand(x: number, y: number, width: number, height: number): SVGElement {
-  return svgElement('rect', { x: String(x), y: String(y), width: String(width), height: String(height), fill: '#9a9a9a' })
-}
-
-/**
- * 攻撃のトリガーアイコン。印刷をなぞる（ADR-0039）。上の相手のカード（帯が上で、相手の向き）から、
- * 下の味方のカードへ、矢印が下りる。絞り込みは、左下に文字で書く。
- */
-function attackIconParts(filter: TriggerFilter | undefined): readonly SVGElement[] {
-  const parts = [
-    ...iconBackground('Attack', 9.6),
-    iconCard(11.6, 1.2, 7.8, 8.6),
-    iconBand(12.1, 1.7, 6.8, 1.4),
-    iconCard(7, 8.2, 9, 11.2),
-    iconBand(7.6, 15.2, 7.8, 1.6),
-    iconBand(7.6, 17.3, 7.8, 1.2),
-    svgElement('path', { d: 'M12.6 5.6V12', stroke: '#f08a1c', 'stroke-width': '1.4', fill: 'none' }),
-    svgElement('path', { d: 'M9.8 11.2H15.4L12.6 15Z', fill: '#e8501a' }),
-  ]
-  if (filter !== undefined) parts.push(iconText(triggerFilterText(filter), 1, 18.6, 2.8, 5.6))
-
-  return parts
-}
-
-/**
- * スマッシュのトリガーアイコン。印刷をなぞる（ADR-0039）。相手の縦向き（リリース状態）のカード
- * （上下逆）から、横向き（フリーズ状態）のカードへ、曲がった矢印が上る。横向きのカードを上に重ねる。
- */
-function smashIconParts(): readonly SVGElement[] {
-  return [
-    ...iconBackground('Smash', 8.6),
-    iconCard(10.6, 6.4, 8.8, 12.8),
-    iconBand(11.2, 7, 7.6, 1.2),
-    iconBand(11.2, 8.6, 7.6, 1.4),
-    iconCard(1.2, 5.2, 12.4, 8.6),
-    iconBand(10, 5.8, 1.4, 7.4),
-    iconBand(11.8, 5.8, 1.2, 7.4),
-    svgElement('path', {
-      d: 'M14.6 17.6C10.6 17.6 7.6 16.6 7.2 13.6',
-      stroke: '#f08a1c',
-      'stroke-width': '1.3',
-      fill: 'none',
-    }),
-    svgElement('path', { d: 'M5 14.4H9.4L7.2 11.2Z', fill: '#e8501a' }),
-  ]
-}
-
-/** 色つきの地。プラン・捨札のトリガーアイコンの枠である（印刷では枠の色がそれぞれ違う）。 */
-function iconFrame(fill: string): SVGElement {
-  return svgElement('rect', { x: '0', y: '0', width: '20.6', height: '20.6', rx: '1.4', fill })
-}
-
-/**
- * プランのトリガーアイコン。印刷をなぞる（ADR-0072）。紫がかった暗い枠の右上に「Plan」、左下に
- * 「Unit」。右寄りに、橙の光を背にした、縦向きの重なったカードの山（相手のカードと分かるように、帯が上）。
- */
-function planIconParts(): readonly SVGElement[] {
-  return [
-    iconFrame('#4a3f58'),
-    iconText('Plan', 13.6, 4, 2.7, 6),
-    iconText('Unit', 1, 19.4, 2.7, 6),
-    svgElement('circle', { cx: '12.1', cy: '11.2', r: '7', fill: '#f08a1c', opacity: '.55' }),
-    svgElement('circle', { cx: '12.1', cy: '11.2', r: '5', fill: '#f6b04a', opacity: '.8' }),
-    iconCard(8, 8.4, 8.2, 10.6),
-    iconCard(8, 7, 8.2, 10.6),
-    iconCard(8, 5.6, 8.2, 10.6),
-    iconBand(8.6, 6.2, 7, 1.4),
-    iconBand(8.6, 7.9, 7, 1.2),
-  ]
-}
-
-/**
- * 捨札のトリガーアイコン。印刷をなぞる（ADR-0072）。青い枠の上に「Opponent's turn」（2 行）。左に
- * 白い縦向きのカード、橙の矢印が右へ伸びて、白いドクロのマーク（クロスボーン）につながる。
- */
-function discardIconParts(): readonly SVGElement[] {
-  const eye = (cx: string) => svgElement('circle', { cx, cy: '12', r: '.6', fill: '#244a8c' })
-  return [
-    iconFrame('#244a8c'),
-    iconText("Opponent's", 1, 3.9, 2.4, 18.6),
-    iconText('turn', 1, 6.7, 2.4, 5.2),
-    iconCard(1.6, 8.6, 6.8, 10.2),
-    iconBand(2.2, 14.8, 5.6, 1.4),
-    iconBand(2.2, 16.7, 5.6, 1.2),
-    svgElement('path', { d: 'M8.8 13.8H12', stroke: '#f08a1c', 'stroke-width': '1.3', fill: 'none' }),
-    svgElement('path', { d: 'M11.4 11.6V16L14 13.8Z', fill: '#e8501a' }),
-    svgElement('circle', { cx: '16.6', cy: '12', r: '2.4', fill: '#fff' }),
-    eye('15.7'),
-    eye('17.5'),
-    svgElement('rect', { x: '15.6', y: '13.9', width: '2', height: '1.1', fill: '#fff' }),
-    svgElement('path', {
-      d: 'M14.2 16.4L19 19.2M19 16.4L14.2 19.2',
-      stroke: '#fff',
-      'stroke-width': '1.1',
-      'stroke-linecap': 'round',
-      fill: 'none',
-    }),
-  ]
-}
-
-/**
- * 侵入のトリガーアイコン。侵入の対象のスクエアは赤、ほかは濃い灰色にする（総合ルール 第2部
- * 第12章）。図は印刷された向き（支配者の手前を基準にした向き、`printedSquareLabel`）のまま。
- */
-function intrusionIconParts(cells: readonly Square[]): readonly SVGElement[] {
-  const parts = [
-    svgElement('rect', { x: '0', y: '0', width: '20.6', height: '20.6', rx: '1.4', fill: '#4d4d4d', stroke: '#222', 'stroke-width': '0.6' }),
-  ]
-  for (let row = 0; row < 3; row++) {
-    for (let column = 0; column < 3; column++) {
-      const hit = cells.some((square) => square.row === row && square.column === column)
-      // 印刷の行 0 は支配者の味方エリア（手前）なので、図では下段に描く。
-      const x = 1 + column * 6.2, y = 1 + (2 - row) * 6.2
-      parts.push(iconRect(x, y, 5.6, 5.6, { fill: hit ? '#e8202a' : '#4d4d4d', rx: '.15', stroke: '#b9b6b0', 'stroke-width': '.23' }))
-      parts.push(svgElement('path', { d: `M${x+5.37} ${y+.23}H${x+.23}V${y+5.37}`, fill: 'none', stroke: '#000', 'stroke-opacity': '.68', 'stroke-width': '.42', 'aria-hidden': 'true' }))
-      parts.push(svgElement('path', { d: `M${x+.23} ${y+5.37}H${x+5.37}V${y+.23}`, fill: 'none', stroke: '#fff', 'stroke-opacity': '.58', 'stroke-width': '.32', 'aria-hidden': 'true' }))
-    }
-  }
-
-  return parts
-}
-
-/**
- * トリガーアイコンの図。種類ごとに描き分ける（ADR-0039）。知らない種類は、図を描かず、読めない
- * と言う（ADR-0038）。古いサーバが送るスクエアの並びも、種類を持たないので、ここに落ちる。
- */
-function triggerIconElement(icon: TriggerIcon): SVGElement {
-  const svg = svgElement('svg', {
-    class: 'trigger-icon',
-    viewBox: '0 0 20.6 20.6',
-    role: 'img',
-    'aria-label': `トリガーアイコン：${triggerIconLabel(icon, printedSquareLabel)}`,
-  })
-  switch (icon.kind) {
-    case '侵入':
-      svg.append(...intrusionIconParts(icon.squares))
-      break
-    case '攻撃':
-      svg.append(...attackIconParts(icon.filter))
-      break
-    case 'スマッシュ':
-      svg.append(...smashIconParts())
-      break
-    case 'プラン':
-      svg.append(...planIconParts())
-      break
-    case '捨札':
-      svg.append(...discardIconParts())
-      break
-    default:
-      icon satisfies never
-  }
-
-  return svg
-}
-
-/**
- * ムーブアイコン（ユニット）・トリガーアイコン（トラップ）を、枠に入れる。どちらも無ければ
- * `undefined`。ムーブアイコンは右、トリガーアイコンは印刷と同じくテキストの側の左に置く
- * （`card__icons--trigger`、ADR-0027）。
- */
-function iconsElement(
-  card: Pick<FaceFields, 'moveIcon' | 'triggerIcon'> & { readonly lostMoveIcon?: readonly MoveDirection[] },
-): HTMLElement | undefined {
-  const icon =
-    card.moveIcon.length > 0
-      ? moveIconElement(card.moveIcon, card.lostMoveIcon)
-      : card.triggerIcon !== undefined
-        ? triggerIconElement(card.triggerIcon)
-        : undefined
-  if (icon === undefined) return undefined
-
-  const node = element('div', card.moveIcon.length > 0 ? 'card__icons' : 'card__icons card__icons--trigger')
-  node.append(icon)
-
-  return node
-}
-
-/**
- * ＢＰ・ＳＰ 1 つ。継続効果で元の値から変わっていれば、上がった・下がったを色と▲▼で示す。
- * 色だけに頼らないので、読み上げには元の値も伝える（#91）。上がった・下がったは
- * `view-model.ts`（`ModifiedData.bpDirection`）がすでに決めており、ここでは受け取った値を
- * 描くだけである（#207）。
- */
-function statElement(
-  kind: 'bp' | 'sp',
-  label: string,
-  base: number,
-  modified: number | undefined,
-  direction: '上' | '下' | undefined,
-): HTMLElement {
-  const value = modified ?? base
-  const valueText = String(value)
-  const node = element('span', `card__${kind}${direction === undefined ? '' : ` card__${kind}--${direction}`}`)
-  if (kind === 'sp' && valueText.length > 4) {
-    const number = element('span', '', valueText)
-    number.style.fontSize = `${400 / valueText.length}%`
-    node.append(number)
-  } else {
-    node.textContent = valueText
-  }
-  node.setAttribute('aria-label', `${label} ${value}${direction === undefined ? '' : `（元は ${base}）`}`)
-
-  return node
-}
-
-// 複数のカードが同じロゴを同時に表示する。読み込み済みの画像を保持して、
-// 描き直した面でも load を待たずに同じ URL を背景に指定する（#409）。
-const loadedBlockLogos = new Map<string, HTMLImageElement>()
-const BLOCK_LOGO_LIMIT = 128
-
-function showBlockLogo(logo: HTMLElement, image: HTMLImageElement): void {
-  logo.textContent = ''
-  logo.classList.add('block-logo--image')
-  logo.style.width = `${2.2 * image.naturalWidth / image.naturalHeight}em`
-  logo.style.backgroundImage = 'url(' + JSON.stringify(image.src) + ')'
-}
-
-function applyBlockLogo(logo: HTMLElement, url: string): void {
-  const loaded = loadedBlockLogos.get(url)
-  if (loaded !== undefined) {
-    showBlockLogo(logo, loaded)
-    return
-  }
-
-  const image = document.createElement('img')
-  image.addEventListener('load', () => {
-    if (image.naturalWidth === 0 || image.naturalHeight === 0) return
-    loadedBlockLogos.set(url, image)
-    if (loadedBlockLogos.size > BLOCK_LOGO_LIMIT) loadedBlockLogos.delete(loadedBlockLogos.keys().next().value!)
-    showBlockLogo(logo, image)
-  }, { once: true })
-  image.src = url
-}
-
-/** 属性（継続効果で加わった分は `+` を付ける、#91）とＢＰ・ＳＰを面の下段に足す。 */
-function appendTraitsAndStats(
-  bottom: HTMLElement,
-  card: Pick<FaceFields, 'attributes' | 'type' | 'bp' | 'sp' | 'colors' | 'makerSymbols' | 'printedMakerSymbols'> & { readonly modified: ModifiedData | undefined },
-): void {
-  const added = (card.modified?.addedAttributes ?? []).map((attribute) => `+${attribute}`)
-  const traits = [...card.attributes, ...added]
-  if (traits.length > 0) bottom.append(element('span', 'card__traits', traits.join(' | ')))
-
-  const stats = element('div', 'card__stats')
-  if (card.type === 'ユニット' && card.bp !== undefined) stats.append(statElement('bp', 'BP', card.bp, card.modified?.bp, card.modified?.bpDirection))
-  const logos = element('span', 'block-logos')
-  for (const symbol of printedSymbolsOf(card)) {
-    const name = makerNameOf(symbol, makerCatalog)
-    const logo = element('span', 'block-logo')
-    const abbreviation = element('span', '', symbol)
-    abbreviation.style.setProperty('--block-logo-label-length', String(symbol.length))
-    logo.append(abbreviation)
-    logo.setAttribute('role', 'img')
-    logo.setAttribute('aria-label', `ブロック：${name}`)
-    logo.title = name
-    const path = Object.hasOwn(makerCatalog, symbol) ? makerCatalog[symbol]?.logo : undefined
-    if (path !== undefined) {
-      const url = makerLogoUrl(path, primaryColorOf(card.colors), artworkOrigin())
-      if (url !== undefined) applyBlockLogo(logo, url)
-    }
-    logos.append(logo)
-  }
-  stats.append(logos)
-  if (card.type === 'ユニット' && card.sp !== undefined) stats.append(statElement('sp', 'SP', card.sp, card.modified?.sp, card.modified?.spDirection))
-  if (card.type === 'ユニット' || logos.childElementCount > 0) bottom.append(stats)
-}
-
-/** 面を組み立てるときのオプション。 */
-interface FaceOptions {
-  /** 詳細（拡大）として出すか。テキストの枠が付き、並びが変わる。 */
-  readonly big?: boolean
-  /** 別に全文がある詳細では false にして、面の本文欄を省く。 */
-  readonly showText?: boolean
-}
-
-/**
- * 面を組み立てるのに要る項目（ADR-0028）。盤面のカード（`CardView`）と、デッキ構築の
- * プール・デッキのカード（`poolFaceElement`）の両方がここから作れる。
- */
-type FaceCard = FaceFields & {
-  readonly modified: ModifiedData | undefined
-  readonly damage: number
-  /** `keywords` のうち、与えられたもの。盤面のカードだけが持つ（デッキ構築のカードは持たない）。 */
-  readonly grantedKeywords?: readonly PlanKeyword[]
-}
-
-/**
- * カードの見える面の中身を組み立てる。盤面（`faceElement`）とデッキ構築（`poolFaceElement`）で
- * 共有する（ADR-0028）。
- */
-function appendFaceContent(node: HTMLElement, card: FaceCard, options: FaceOptions): void {
-  node.classList.toggle('card-art-textless', options.showText === false)
-  const top = element('div', 'card__top')
-  const level = element('span', 'card__level')
-  const levelIconImg = document.createElement('img')
-  levelIconImg.src = LEVEL_ICON_URL[primaryColorOf(card.colors)]
-  levelIconImg.alt = ''
-  level.append(levelIconImg, element('span', '', String(card.level)))
-  top.append(level, element('span', 'card__kind', card.type))
-  node.append(top)
-
-  const stars = [starElement(card.stars, false), starElement(card.reverseStars, true)].filter(
-    (each): each is HTMLElement => each !== undefined,
-  )
-  const keywords = keywordsElement(card.keywords, card.grantedKeywords)
-  // 継続効果が移動方向を変更していれば、変更後の向きで描く（ADR-0071）。
-  const icons = iconsElement({ ...card, moveIcon: appliedMoveIconOf(card), lostMoveIcon: lostMoveIconOf(card) })
-
-  const title = element('div', 'card__title')
-  title.append(...stars, element('span', 'card__name', card.name))
-
-  const bottom = element('div', 'card__bottom')
-  if (options.big) {
-    if (keywords !== undefined) title.append(keywords)
-    bottom.append(title)
-
-    if (options.showText !== false) {
-      const text = element('div', 'card__text')
-      const lines = element('div', 'card__lines')
-      lines.append(...cardTextParagraphs(card.text), ...grantedParagraphs(card.grantedKeywords ?? []))
-      text.append(lines)
-      if (icons !== undefined) text.append(icons)
-      bottom.append(text)
-    } else if (icons !== undefined) {
-      bottom.append(icons)
-    }
-
-    appendTraitsAndStats(bottom, card)
-    node.append(bottom)
-  } else {
-    node.append(title)
-
-    if (icons !== undefined) bottom.append(icons)
-    appendTraitsAndStats(bottom, card)
-    node.append(bottom)
-  }
-
-  if (card.damage > 0) node.append(element('span', 'card__damage', `ダメージ ${card.damage}`))
-  applyCardArtwork(node, card, options.big === true)
-}
-
-/**
- * カードの見える面。詳細の札はこの外側に置く（`cardElement`）。
- *
- * フリーズを横倒しにする（総合ルール 第2部 第24章）のはこの要素で、外枠の `card` は回らない。
- * 裏向きなら中身は空にする（裏面の絵柄は CSS が受け持つ）。
- */
+/** 盤面のカードの見える面（`CardFace`）の橋渡し（ADR-0078）。 */
 function faceElement(card: CardView, options: FaceOptions = {}): HTMLElement {
-  const node = element('div', 'card__face')
-  if (card.kind === '裏') return node
-
-  appendFaceContent(node, card, options)
-
-  return node
+  return renderDetachedElement(h(CardFace, { card, makerCatalog, ...options }))
 }
 
-/**
- * デッキ構築のプール・デッキの一覧で使う、盤面に関わらないカードの面（ADR-0028）。
- *
- * 盤面のカードと規則を共有する（`appendFaceContent`）。継続効果・ダメージは盤面でしか
- * 起きないので、変更なし・ダメージ 0 として渡す。
- */
+/** デッキ構築のカードの見える面（`PoolCardFace`）の橋渡し（ADR-0078）。 */
 function poolFaceElement(face: WireCardFace, options: FaceOptions = {}): HTMLElement {
-  const node = element('div', 'card__face')
-  appendFaceContent(node, { ...faceFieldsOf(face), modified: undefined, damage: 0 }, options)
-
-  return node
+  return renderDetachedElement(h(PoolCardFace, { face, makerCatalog, ...options }))
 }
 
 function cardElement(card: CardView, picking?: BoardPicking, options: FaceOptions = {}): HTMLElement {

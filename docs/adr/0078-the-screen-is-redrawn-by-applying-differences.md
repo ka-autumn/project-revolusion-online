@@ -116,3 +116,18 @@
 - `mount` の後片付けでは `render(null, root)` を呼び（`screen-root.tsx` の `removeScreen`）、`#board` から Preact の木を外す。
 - `/share/<鍵>` の公開ページ（`public-share.ts`）も、読み込み中・見つからない・本体の 3 つの表示を、同じ `showScreen` でかたまりとして表示する。要素はかたまりの組み立ての中で作成し、投げたものを `ScreenRoot` が受け止める。
 - スクロール位置とフォーカスを戻す属性・押下を待つ仕組み・変換中を待つ仕組みは残す。外すのは各画面の PR である。
+
+### カードの面の PR
+
+- 面の部品は `packages/client/src/card-face.tsx` に置く。盤面の `CardFace` とデッキ構築の `PoolCardFace` で、レベルの表示・属性とＢＰ・ＳＰ・ブロックのロゴ・ダメージの表示も同じファイルにある。メーカーの一覧は部品が持たず、呼ぶ側が `makerCatalog` で渡す。
+- 面の外でも使う小さな部品は、`card-icons.tsx`（`Star`・`CardIcons` と、その中のムーブアイコン・トリガーアイコン）、`granted-keyword.tsx`（`Keywords`・`GrantedParagraphs`）、`card-text.tsx`（`CardTextParagraphs`）に置く。`card-text`・`granted-keyword` は拡張子を `.tsx` に変更した。
+- 命令的に組み立てている呼び出し元は、橋渡しの関数を通して部品を使う。`starElement`・`moveIconElement`・`keywordElement`・`keywordsElement`・`grantedParagraphs`・`cardTextParagraphs` は名前と戻り値の型を今のまま残し、`render.ts` の `faceElement`・`poolFaceElement` も橋渡しにした。同じ見た目の規則は部品にだけある。
+- 橋渡しは `detached-render.ts` の `renderDetachedElement`・`renderDetachedElements` である。使い捨ての入れ物に `render` で部品を描き、描けた要素を入れ物から外して返す。入れ物に `render(null, …)` は呼ばない。取り出した要素を Preact が後で描き直すことは無い、という前提の作りで、各画面がまだ毎回作成し直しているので成り立つ。
+- 絵の当て始め（`applyCardArtwork`）とブロックのロゴの当て始めは、部品の layout effect で呼ぶ。layout effect は `render` が返るまでに走るので、まだ文書に付いていない要素に当て始める順番は、前と同じになる。`useEffect` は描画の後へ遅れるので使わない。`card-art.ts` は変更していない。
+- 描いた後の面には、同じ要素へ差分を当て直せない。`applyCardArtwork` は面の中の要素（名前の行・属性とＢＰ・ＳＰ）を並べ替えて要素を追加し、読み込んだロゴは中の文字を消す。面を残したまま描き直す画面へ移る時は、この並べ替えを部品の側へ移す必要がある。
+- デッキ構築の計測（`deck-measure.spec.ts`、一覧に 144 種、カードの面 145 枚、20 回の中央値、手元で 3 回）は次のとおりで、遅くなっていない。
+
+  | | 枚数の表示が更新されるまで | 次の描画が済むまで |
+  | --- | --- | --- |
+  | この PR の前 | 97・72・58 ms | 164・125・107 ms |
+  | この PR の後 | 69・66・62 ms | 114・112・109 ms |

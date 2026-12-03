@@ -1,52 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+// @vitest-environment happy-dom
+import { describe, expect, it } from 'vitest'
 import { grantedAbilitiesBox, grantedParagraphs, keywordElement, keywordsElement } from './granted-keyword.js'
 
-class FakeNode {
-  readonly childNodes: FakeNode[] = []
-  readonly attributes = new Map<string, string>()
-  className = ''
-  private ownText = ''
-
-  constructor(
-    readonly tagName = '',
-    readonly nodeType = 1,
-  ) {}
-
-  get children(): FakeNode[] {
-    return this.childNodes.filter((child) => child.nodeType === 1)
-  }
-
-  get textContent(): string {
-    return this.ownText + this.childNodes.map((child) => child.textContent).join('')
-  }
-
-  set textContent(text: string) {
-    this.ownText = text
-  }
-
-  append(...children: FakeNode[]): void {
-    this.childNodes.push(...children)
-  }
-
-  setAttribute(name: string, value: string): void {
-    this.attributes.set(name, value)
-  }
-
-  getAttribute(name: string): string | null {
-    return this.attributes.get(name) ?? null
-  }
-}
-
-beforeEach(() => {
-  vi.stubGlobal('document', {
-    createElement: (tag: string) => new FakeNode(tag),
-    createElementNS: (_namespace: string, tag: string) => new FakeNode(tag),
-    createTextNode: (text: string) => Object.assign(new FakeNode('', 3), { textContent: text }),
-  })
-})
-afterEach(() => vi.unstubAllGlobals())
-
-/** 並びの中のアイコン（本物の DOM では `children` が `HTMLCollection` なので、配列にして扱う）。 */
+/** 並びの中のアイコン。 */
 const iconsOf = (row: HTMLElement | undefined): readonly Element[] => Array.from(row?.children ?? [])
 
 // ADR-0073。与えられたキーワード能力は、書かれたものと見分けて表示する。読み上げの文は、見た目では気づけないので、ここで確認する。
