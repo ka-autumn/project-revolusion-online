@@ -8,6 +8,7 @@ import type { MayAction, UnitOnSquare } from './effect.js'
 import { applyLegalAction } from './legal-action.js'
 import type { LegalAction } from './legal-action.js'
 import { areaRowOf, cardIdOf, squareOf } from './log.js'
+import type { DuelEvent } from './log.js'
 import { isRevealingHidden, visibleIdsOf } from './perspective.js'
 import type { PassOutcome } from './progress.js'
 import { PLAYERS } from './player.js'
@@ -616,6 +617,8 @@ export interface WireChoice {
    *   打てることになり、山札の 1 番上を覗く手立てになってしまう。
    * - 相手の手札を見た・見せた、または山札を読んだ（ADR-0041・ADR-0042）。相手の手札を見て選ぶ
    *   選択そのものも含む（ADR-0069）。
+   * - 選ぶ人から見て相手の手札にカードが入った（#433）。相手の手札に混ざったカードは、実際の卓では
+   *   見分けて取り戻せないので、新しく見えたものが無くても戻せない。
    * - 山札をシャッフルした。シャッフルは通常は戻せない操作なので、新しく見えたものが無くても
    *   戻せない。
    *
@@ -627,7 +630,7 @@ export interface WireChoice {
    * 答えが 1 つ以上あっても閉じる。手前の選択が「めくるかどうか」を左右していた場合、そこまで
    * 戻れば見たうえでめくらずに済ませられるためである。
    *
-   * 偽になる理由（見たか、シャッフルしたか）はここに含めない。断る時に `goBackBlocker` で取得する。
+   * 偽になる理由（`GoBackBlocker`）はここに含めない。断る時に `goBackBlocker` で取得する。
    *
    * これは画面のためだけの値ではない。 断るのはサーバである（ADR-0010、`room.ts` の
    * `rewind`）。ここに載せるのは、押せないボタンを出させないためである。
@@ -1180,11 +1183,32 @@ function describeCandidate(
 }
 
 /**
- * 戻れない理由（ADR-0052・#142）。`見た` は、見てはいけないはずのものを新しく見たこと、
- * `シャッフルした` は、山札をシャッフルしたことである。両方に当たる時は `見た` にする。見たことの
- * ほうが、戻せない主な理由のためである。
+ * 戻れない理由（ADR-0052・#142・#433）。`見た` は、見てはいけないはずのものを新しく見たこと、
+ * `相手の手札に入った` は、選ぶ人から見て相手の手札にカードが入ったこと、`シャッフルした` は、
+ * 山札をシャッフルしたことである。2 つ以上に当たる時は、この順で先のものを 1 つだけ返す。
  */
-export type GoBackBlocker = '見た' | 'シャッフルした'
+export type GoBackBlocker = '見た' | '相手の手札に入った' | 'シャッフルした'
+
+/**
+ * そのできごとでカードが手札に移ったプレイヤー。手札に移っていなければ `undefined`。
+ *
+ * 手札に移る操作を新しく作成する時は、ここにも追加する。戻れるかの判定（`blockerSince`）が使う。
+ */
+function handEnteredBy(event: DuelEvent): Player | undefined {
+  if (event.kind === 'カードを引いた') return event.player
+  if (event.kind !== '命令を実行した') return undefined
+
+  const { instruction } = event
+  switch (instruction.kind) {
+    case 'カードを引く':
+      return instruction.player
+    case 'ゾーンへ置く':
+    case '山札の1番上をゾーンへ置く':
+      return instruction.to === '手札' ? instruction.player : undefined
+    default:
+      return undefined
+  }
+}
 
 /**
  * その選択から戻れない理由。戻れるなら `undefined`。
@@ -1208,6 +1232,10 @@ export type GoBackBlocker = '見た' | 'シャッフルした'
  * （`isRevealingHidden`、ADR-0042・ADR-0052）があるかで決める。0 枚なら何も見えて
  * いないので、戻せる。
  *
+ * 比べる先の盤面より後に、`player` から見て相手の手札にカードが入っていても戻せない（#433）。相手の
+ * 手札に混ざったカードは、実際の卓では見分けて取り戻せないためである。どこから入ったかは問わない。
+ * 同じ行動の中でまた出ていっていても戻せないので、いまの手札ではなく、積まれたログで判定する。
+ *
  * 比べる先の盤面より後に山札をシャッフルしていても戻せない。シャッフルは通常は戻せない操作だから
  * で、新しく見えたものがあるかとは別の条件である。
  */
@@ -1229,6 +1257,12 @@ function blockerSince(
     purpose === '相手の手札から選ぶ' ||
     since.some(({ event }) => isRevealingHidden(event))
   if (looked || ![...visible, ...seenSince].every((card) => before.has(card))) return '見た'
+
+  const enteredOpponentHand = since.some(({ event }) => {
+    const owner = handEnteredBy(event)
+    return owner !== undefined && owner !== player
+  })
+  if (enteredOpponentHand) return '相手の手札に入った'
 
   const shuffled = since.some(
     ({ event }) => event.kind === '命令を実行した' && event.instruction.kind === '山札をシャッフルする',

@@ -278,8 +278,8 @@ const HIDING: Card = defineStrategy({
 const HIDING_DECKS = deckSource({ ...CARDS, 'TEST-S': HIDING })
 
 /**
- * 選んでから相手に 1 枚引かせて、また 2 度選ぶストラテジー。相手の手札にカードが入っても、選ぶ人に
- * 新しく見えるものは無いので、戻れる（ADR-0079 の追跡の識別子と、戻る操作を合わせて確認する）。
+ * 選んでから相手に 1 枚引かせて、また 2 度選ぶストラテジー。選ぶ人に新しく見えるものは無いが、相手の
+ * 手札にカードが入るので、引かせた後の選択は戻れない（#433）。
  */
 const DRAWING_NAME = 'テスト・部屋の引かせて選ぶ'
 
@@ -295,6 +295,26 @@ const DRAWING: Card = defineStrategy({
 })
 
 const DRAWING_DECKS = deckSource({ ...CARDS, 'TEST-S': DRAWING })
+
+/**
+ * 選んでから自分の手札を 1 枚エネルギーゾーンへ置いて、また 2 度選ぶストラテジー。相手の手札にカードは
+ * 入らず、選ぶ人に新しく見えるものも無いので、戻れる。
+ */
+const PLACING_NAME = 'テスト・部屋の置いて選ぶ'
+
+const PLACING: Card = defineStrategy({
+  name: PLACING_NAME,
+  level: 0,
+  effect: function* (duel) {
+    yield* choose(['ア', 'イ'])
+    const [first] = duel.hand()
+    if (first !== undefined) yield* placeInZone(first, 'エネルギーゾーンにリリースして置く')
+    yield* choose(['ウ', 'エ'])
+    yield* choose(['オ', 'カ'])
+  },
+})
+
+const PLACING_DECKS = deckSource({ ...CARDS, 'TEST-S': PLACING })
 
 /**
  * 選んでから山札をシャッフルするストラテジー。選んでいる間は戻れて、選ばないほうには前の盤面が届き、
@@ -1171,7 +1191,7 @@ describe('見てしまったら戻れない', () => {
     const refused = send(outcome.rooms, acting, { kind })
 
     expect(to(refused.deliveries, acting)).toEqual([
-      { kind: '行えなかった', reason: '見てしまったので戻れない' },
+      { kind: '行えなかった', reason: 'この行動で、非公開情報のカードを見たため、戻れません。' },
     ])
   })
 })
@@ -1185,7 +1205,41 @@ describe('シャッフルしたら戻れない', () => {
 
     const refused = send(second.rooms, acting, { kind })
 
-    expect(to(refused.deliveries, acting)).toEqual([{ kind: '行えなかった', reason: 'シャッフルしたので戻れない' }])
+    expect(to(refused.deliveries, acting)).toEqual([{ kind: '行えなかった', reason: 'この行動で、山札をシャッフルしたため、戻れません。' }])
+  })
+})
+
+/** 開発者の決定（#433、2026-11-29・2026-12-04）。行動の中で相手の手札にカードが入ったら、戻せない。 */
+describe('相手の手札にカードが入ったら戻れない', () => {
+  function drawnWhileChoosing() {
+    const { outcome, acting, before } = playingStrategy(DRAWING_DECKS, DRAWING_NAME)
+    expect(choiceOf(outcome.deliveries, acting).mayGoBack).toBe(true)
+    const second = send(outcome.rooms, acting, { kind: '選ぶ', answer: 0 })
+    return { first: outcome, second, acting, before, other: acting === 'あ' ? 'い' : 'あ' }
+  }
+
+  it.each([['取り消す'], ['ひとつ戻る']] as const)('%s を、相手の手札に入ったことを理由に断る（#433、2026-12-04 の決定）', (kind) => {
+    const { second, acting } = drawnWhileChoosing()
+    expect(choiceOf(second.deliveries, acting)).toMatchObject({ answered: 1, mayCancel: true, mayGoBack: false })
+
+    const refused = send(second.rooms, acting, { kind })
+
+    expect(to(refused.deliveries, acting)).toEqual([
+      { kind: '行えなかった', reason: 'この行動で、カードが相手の手札に入ったため、戻れません。' },
+    ])
+  })
+
+  it('戻れなくなった時点で、選ばないほうに途中の盤面が届く（ADR-0081・#433）', () => {
+    const { first, second, acting, before, other } = drawnWhileChoosing()
+    // 前提: 引かせる前の選択では、選ばないほうには行動を始める前の盤面が届いている。
+    expect(boardOf(first.deliveries, other)).toEqual(latestBoard(before.deliveries, other))
+
+    const received = boardOf(second.deliveries, other)
+
+    const previous = latestBoard(before.deliveries, other)
+    expect(received.zones[received.viewer].手札).toHaveLength(previous.zones[received.viewer].手札.length + 1)
+    expect(actionsOf(second.deliveries, other)).toEqual([])
+    expect(choiceOf(second.deliveries, acting).mayGoBack).toBe(false)
   })
 })
 
@@ -1253,7 +1307,9 @@ describe('選ばないほうのプレイヤーに送る盤面（ADR-0081）', ()
     for (const kind of ['ひとつ戻る', '取り消す'] as const) {
       const refused = send(second.rooms, acting, { kind })
 
-      expect(to(refused.deliveries, acting)).toEqual([{ kind: '行えなかった', reason: '見てしまったので戻れない' }])
+      expect(to(refused.deliveries, acting)).toEqual([
+        { kind: '行えなかった', reason: 'この行動で、非公開情報のカードを見たため、戻れません。' },
+      ])
       expect(to(refused.deliveries, other)).toEqual([])
     }
 
@@ -2740,11 +2796,11 @@ describe('追跡の識別子を付けて送る盤面（ADR-0079）', () => {
     return { first: outcome, second, acting, other, owner, drawn }
   }
 
-  it('選ぶ人には相手の手札に入ったカードが振り直して届き、選ばないほうには確定した後も番号が続く（ADR-0081）', () => {
+  it('選ぶ人には相手の手札に入ったカードが振り直して届き、選ばないほうには途中の盤面でも確定した後も番号が続く（ADR-0081・#433）', () => {
     const { first, second, acting, other, owner, drawn } = opponentDrewWhileChoosing()
-    // 前提: 選ぶ人は戻れて、選ばないほうには行動を始める前の盤面が届いている。
-    expect(choiceOf(second.deliveries, acting)).toMatchObject({ mayGoBack: true, mayCancel: true })
-    expect(boardOf(second.deliveries, other)).toEqual(boardOf(first.deliveries, other))
+    // 前提: 選ぶ人は戻れなくなったので、選ばないほうには途中の盤面が届いている。
+    expect(choiceOf(second.deliveries, acting)).toMatchObject({ mayGoBack: false, mayCancel: true })
+    expect(numbersIn(boardOf(second.deliveries, other), owner, '手札').at(-1)).toBe(drawn.other)
 
     const entered = numbersIn(boardOf(second.deliveries, acting), owner, '手札').at(-1)
     expect(entered).toBeDefined()
@@ -2760,27 +2816,26 @@ describe('追跡の識別子を付けて送る盤面（ADR-0079）', () => {
     expect(numbersIn(boardOf(done.deliveries, acting), owner, '手札').at(-1)).toBe(entered)
   })
 
-  // ADR-0079。戻る時も盤面の違いだけで決定する。相手の手札からカードが出ていくので、さらに振り直す。
-  it('「ひとつ戻る」「取り消す」で相手の手札へ引いた分を戻しても、前の番号へは戻らない', () => {
-    const { first, second, acting, owner } = opponentDrewWhileChoosing()
-    const drawnBoard = boardOf(second.deliveries, acting)
-    const earlier = new Set([...allNumbers(boardOf(first.deliveries, acting)), ...allNumbers(drawnBoard)])
+  it('相手の手札へ引いた後は戻る操作が断られ、入り直しても番号は同じまま（ADR-0079・#433）', () => {
+    const { second, acting } = opponentDrewWhileChoosing()
 
-    const back = send(second.rooms, acting, { kind: 'ひとつ戻る' })
-    const returned = boardOf(back.deliveries, acting)
-    const mixed = [topNumber(returned, owner), ...numbersIn(returned, owner, '手札')]
-    expect(mixed.length).toBeGreaterThan(1)
-    expect(mixed.some((number) => earlier.has(number))).toBe(false)
+    for (const kind of ['ひとつ戻る', '取り消す'] as const) {
+      const refused = send(second.rooms, acting, { kind })
 
-    const cancelled = send(back.rooms, acting, { kind: '取り消す' })
-    const restoredBoard = boardOf(cancelled.deliveries, acting)
-    // 戻った先から行動ごと取り消す間に、相手の手札の出入りは無いので、番号は続く。
-    expect([topNumber(restoredBoard, owner), ...numbersIn(restoredBoard, owner, '手札')]).toEqual(mixed)
+      expect(to(refused.deliveries, acting).map((message) => message.kind)).toEqual(['行えなかった'])
+      const again = send(refused.rooms, acting, entering(CODE))
+      expect(allNumbers(boardOf(again.deliveries, acting))).toEqual(allNumbers(boardOf(second.deliveries, acting)))
+    }
   })
 
   it('選ぶ人が「ひとつ戻る」をしても、選ばないほうに届く番号は、それまでに届いた番号のまま（ADR-0081）', () => {
-    const { first, second, acting, other } = opponentDrewWhileChoosing()
-    const received = allNumbers(boardOf(first.deliveries, other))
+    const { outcome, acting } = playingStrategy(PLACING_DECKS, PLACING_NAME)
+    const other = otherOf(acting)
+    const received = allNumbers(boardOf(outcome.deliveries, other))
+    const second = send(outcome.rooms, acting, { kind: '選ぶ', answer: 0 })
+    // 前提: 選ぶ人の盤面では、手札のカードがエネルギーゾーンへ移っていて、まだ戻れる。
+    expect(boardOf(second.deliveries, acting)).not.toEqual(boardOf(outcome.deliveries, acting))
+    expect(choiceOf(second.deliveries, acting)).toMatchObject({ answered: 1, mayGoBack: true })
 
     const back = send(second.rooms, acting, { kind: 'ひとつ戻る' })
 
