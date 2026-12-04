@@ -69,7 +69,7 @@ export interface DeckEditorView {
   readonly name: string
   /** ✏️ で名前をその場で打ち込んでいる途中の値。打ち込んでいなければ `undefined`。 */
   readonly editingName: string | undefined
-  /** 一度でも保存したデッキか。保存したことが無ければ「保存しました」とは出さない。 */
+  /** 一度でも保存したデッキか。保存したことが無ければ「保存しました」とは表示しない。 */
   readonly saved: boolean
   readonly description: string
   readonly count: number
@@ -231,7 +231,7 @@ function NameInput({ value, handlers }: { readonly value: string; readonly handl
         if (event.key === 'Enter') handlers.onEditNameCommit(event.currentTarget.value)
         if (event.key === 'Escape') handlers.onEditNameCancel()
       }}
-      // 決定した・やめたことで欄が無くなる時にも blur が出る（Chrome）。そのときは欄がまだ画面に残っている
+      // 決定した・やめたことで欄が無くなる時にも blur が発生する（Chrome）。そのときは欄がまだ画面に残っている
       // ので、描き直しが済むのを待ってから、画面に残っている欄を離れたときだけ決定する。
       onBlur={(event) => {
         const input = event.currentTarget
@@ -640,7 +640,7 @@ export function DeckEditor({ view, handlers, makerCatalog, expansionCodes }: Dec
       <div class="columns">
         {/*
           左列：絞り込み（上）とカードの詳細（下）。スマートフォンでは、絞り込みは畳んでおき、カードの詳細は
-          出さない（カードを押すと、シートで表示される）。
+          表示しない（カードを押すと、シートで表示される）。
         */}
         <Column className="column--left" phone={phone} tab="探す" at={0}>
           {phone !== undefined && (

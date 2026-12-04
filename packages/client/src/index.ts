@@ -633,7 +633,7 @@ function ownShareLinkOf(share: WireShare): string {
 }
 
 /**
- * デッキを組む画面の部品（`deck-editor.tsx`）に渡すもの。出さない時は `undefined`。
+ * デッキを組む画面の部品（`deck-editor.tsx`）に渡すもの。表示しない時は `undefined`。
  *
  * この画面は部品が描き、`draw` が組み立てるかたまりの前に置く（`screen-root.tsx`、ADR-0078）。
  */
@@ -642,7 +642,7 @@ function deckEditorPropsOf(session: Session, link: Link, building: DeckBuilding,
   const { builder } = building
   const pool = session.pool
   const owned = session.ownedDecks
-  // ロビーを離れたら出さないが、組みかけは覚えたままにする。
+  // ロビーを離れたら表示しないが、組みかけは覚えたままにする。
   if (stage.kind !== 'ロビー' || link.kind !== '繋がっている' || pool === undefined || owned === undefined) return undefined
   if (builder.screen !== 'デッキを組む' || builder.draft === undefined) return undefined
 
@@ -752,7 +752,7 @@ function draw(
   }
 
   // デッキを組むところはロビーから開く（#193）。ロビーの代わりに出す。 部屋に入ったり名前を
-  // 尋ねられたりしてロビーを離れたら出さないが、組みかけは覚えたままにする。
+  // 尋ねられたりしてロビーを離れたら表示しないが、組みかけは覚えたままにする。
   const { builder } = building
   const pool = session.pool
   const owned = session.ownedDecks

@@ -36,7 +36,7 @@ export function LabelIcons({ label }: { readonly label: AutoDeckLabel }) {
   )
 }
 
-/** ラベル 1 つ（ADR-0028）。自動で付いたか選んだかは、見た目にも読み上げにも出さない。 */
+/** ラベル 1 つ（ADR-0028）。自動で付いたか選んだかは、画面に表示せず、読み上げにも含めない。 */
 function LabelChip({ label }: { readonly label: AutoDeckLabel }) {
   return (
     <span class="tag" aria-label={`${label.group}：${label.label}`}>

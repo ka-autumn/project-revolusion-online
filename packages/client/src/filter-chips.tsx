@@ -62,7 +62,7 @@ export function Chips<T>({ values, chosen, onChoose, render, ariaLabelOf }: Chip
   )
 }
 
-/** 折りたためない絞り込みの軸 1 つ（ADR-0028）。項目名と選択肢を同じ行に並べる。選べるものが無ければ出さない。 */
+/** 折りたためない絞り込みの軸 1 つ（ADR-0028）。項目名と選択肢を同じ行に並べる。選べるものが無ければ表示しない。 */
 export function FilterRow<T>({ label, render = (value: T) => String(value), ...chips }: { readonly label: string } & Omit<ChipsProps<T>, 'render'> & {
   readonly render?: ChipsProps<T>['render']
 }) {

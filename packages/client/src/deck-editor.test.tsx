@@ -9,6 +9,7 @@ import type { DeckDraft } from './deck-builder.js'
 import { DeckEditor } from './deck-editor.js'
 import type { DeckEditorHandlers, DeckEditorView } from './deck-editor.js'
 import { renderDetachedElement } from './detached-render.js'
+import { settlePhoneFocus } from './phone-focus.js'
 import { initialPhone } from './phone.js'
 import type { PhoneControl } from './phone.js'
 import { emptyFilter, filterChoicesOf, filterPool } from './pool-filter.js'
@@ -168,6 +169,24 @@ describe('デッキ構築の部品', () => {
 
     expect(minus!.disabled).toBe(true)
     expect(document.activeElement).toBe(plus)
+  })
+
+  // ADR-0034。要素が描き直しをまたいで残るので、操作できなくした指定は、閉じた後に外す必要がある。
+  it('スマートフォンのシートを閉じて描き直すと、残っている要素は操作できる状態に戻る', () => {
+    const draw = mountEditor()
+    const phoneOf = (sheetCard: string | undefined): PhoneControl => ({ state: { ...initialPhone(), sheetCard }, send: () => {}, settle: () => {} })
+    const behind = () => [root.querySelector<HTMLElement>('.topbar')!, root.querySelector<HTMLElement>('.columns')!]
+    draw(viewOf({ phone: phoneOf('見本-0') }))
+    settlePhoneFocus(root, { kind: 'シートの中へ' })
+    const [topbar, columns] = behind()
+    expect([topbar!.inert, columns!.inert]).toEqual([true, true])
+
+    draw(viewOf({ phone: phoneOf(undefined) }))
+    settlePhoneFocus(root, undefined)
+
+    expect(behind()[0]).toBe(topbar)
+    expect(behind()[1]).toBe(columns)
+    expect([topbar!.inert, columns!.inert]).toEqual([false, false])
   })
 
   it('続きの見張りは、描き直しを繰り返しても 1 つだけで、画面を閉じると止まる', () => {

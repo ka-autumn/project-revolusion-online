@@ -356,9 +356,9 @@ export function rulesSummaryOf(
   return `${format ?? formats[0] ?? ''}・${list}`
 }
 
-/** タブの要素の `id`。タブが出す中身は `aria-labelledby` でこれを指す。 */
+/** タブの要素の `id`。タブが表示する中身は `aria-labelledby` でこれを指す。 */
 export const phoneTabId = (name: string, value: string): string => `phone-tab-${name}-${value}`
-/** タブが出す中身の `id`。1 つのタブが複数の塊を出すので、`at` で塊を分ける。 */
+/** タブが表示する中身の `id`。1 つのタブが複数の塊を表示するので、`at` で塊を分ける。 */
 export const phonePanelId = (name: string, value: string, at: number): string => `phone-panel-${name}-${value}-${at}`
 
 /** シートを開いた押せるものに付ける印（`data-phone-opener`）。閉じたとき、手をここへ戻す。 */

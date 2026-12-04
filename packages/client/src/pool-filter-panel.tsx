@@ -14,7 +14,7 @@ import type { NumberRange, PoolFilter, StarChoice } from './pool-filter.js'
 
 /**
  * 折りたためる絞り込みの軸 1 つ（ADR-0028）。閉じている間は、項目名の横に選んでいる値を
- * 「 | 」でつないで並べる（収まらなければ省略）。選べるものが無ければ出さない。
+ * 「 | 」でつないで並べる（収まらなければ省略）。選べるものが無ければ表示しない。
  */
 function Fold({ name, values, chosen, openFolds, onToggleFold, onChoose, shownAs = (value) => value, collapsedAs = shownAs }: {
   /** 項目名。開閉を覚える名前でもある。 */

@@ -120,7 +120,7 @@ export function CardRow({ row, pinned, handlers, onPreview, phone, withStats }: 
       >
         {face.name}
       </button>
-      {/* 属性は出さない（狭い幅でも収まるように、ADR-0028）。ＢＰ・ＳＰはユニットだけ持つ。 */}
+      {/* 属性は表示しない（狭い幅でも収まるように、ADR-0028）。ＢＰ・ＳＰはユニットだけ持つ。 */}
       {withStats && <span class="cardrow__meta">{face.type === 'ユニット' ? `BP ${face.bp} ／ SP ${face.sp}` : ''}</span>}
       <Counter rowKey={row.key} name={face.name} count={row.count} handlers={handlers} />
     </div>
@@ -131,7 +131,7 @@ export function CardRow({ row, pinned, handlers, onPreview, phone, withStats }: 
  * 使えないカード（プールに無いカード）の 1 行。
  *
  * 名前が分からないので、読み上げでは並び順（`ordinal`、使えないカードの中で 1 から順に番号を付ける）と枚数で
- * どの行の「抜く」かを区別する。識別子は意味の無い文字列なので出さない（ADR-0021）。
+ * どの行の「抜く」かを区別する。識別子は意味の無い文字列なので、読み上げに含めない（ADR-0021）。
  */
 export function UnusableCardRow({ rowKey, count, ordinal, handlers }: {
   readonly rowKey: string
