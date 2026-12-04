@@ -132,7 +132,7 @@ const known = new Set(pool.map((c) => c.key))
 const byKey = (key) => pool.find((c) => c.key === key)
 const colorOf = (c) => c.face.colors[0] ?? '黒'
 
-/* ---- カードの面（render.ts の faceElement と同じ組み立て） ---- */
+/* ---- カードの面（packages/client/src/card-face.tsx の部品と同じ組み立て） ---- */
 function svg(tag, attrs) { const n = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v); return n }
 function moveIcon(dirs) {
   const on = (d) => (dirs.includes(d) ? '#fff' : '#4a4a4a')

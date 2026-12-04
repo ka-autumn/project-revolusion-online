@@ -1,46 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+// @vitest-environment happy-dom
+import { describe, expect, it } from 'vitest'
 import { cardTextParagraphs } from './card-text.js'
-
-class TextElement {
-  readonly childNodes: TextElement[] = []
-  readonly attributes = new Map<string, string>()
-  className = ''
-  private ownText = ''
-
-  constructor(readonly nodeType = 1) {}
-
-  get children(): TextElement[] {
-    return this.childNodes.filter((child) => child.nodeType === 1)
-  }
-
-  get textContent(): string {
-    return this.ownText + this.childNodes.map((child) => child.textContent).join('')
-  }
-
-  set textContent(text: string) {
-    this.ownText = text
-  }
-
-  append(...children: TextElement[]): void {
-    this.childNodes.push(...children)
-  }
-
-  setAttribute(name: string, value: string): void {
-    this.attributes.set(name, value)
-  }
-
-  getAttribute(name: string): string | null {
-    return this.attributes.get(name) ?? null
-  }
-}
-
-beforeEach(() => {
-  vi.stubGlobal('document', {
-    createElement: () => new TextElement(),
-    createTextNode: (text: string) => Object.assign(new TextElement(3), { textContent: text }),
-  })
-})
-afterEach(() => vi.unstubAllGlobals())
 
 describe('能力テキストの行頭', () => {
   it('複数の能力・キーワード能力・発動条件を、届いた順にそれぞれ●付きで表示する', () => {

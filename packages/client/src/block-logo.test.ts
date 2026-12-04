@@ -1,3 +1,4 @@
+// @vitest-environment happy-dom
 import { afterEach, expect, it, vi } from 'vitest'
 import { defineUnit, faceOf } from '@revolution/engine'
 import { configureCardMetadata, sheetDetailElement } from './render.js'
@@ -8,47 +9,15 @@ vi.mock('./card-art.js', () => ({
   applyCardArtwork: () => {},
 }))
 
-class TestElement extends EventTarget {
-  className = ''
-  private ownText = ''
-  readonly children: TestElement[] = []
-  readonly style = { backgroundImage: '', setProperty: () => {} }
-
-  get textContent(): string {
-    return this.ownText + this.children.map(child => child.textContent).join('')
-  }
-
-  set textContent(value: string) {
-    this.ownText = value
-    this.children.length = 0
-  }
-  readonly classList = {
-    add: (name: string) => { this.className += ' ' + name },
-    toggle: () => {},
-  }
-  setAttribute(): void {}
-  append(...children: TestElement[]): void { this.children.push(...children) }
-}
-
-class TestImage extends TestElement {
-  src = ''
-  naturalWidth = 40
-  naturalHeight = 20
-}
-
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => vi.restoreAllMocks())
 
 it('カード詳細を描き直すと、表示済みのロゴは読み込み完了を再び待たず最初から表示される', () => {
-  const elements: TestElement[] = []
-  const images: TestImage[] = []
-  vi.stubGlobal('document', {
-    createTextNode: () => new TestElement(),
-    createElement: (tag: string) => {
-      const node = tag === 'img' ? new TestImage() : new TestElement()
-      if (node instanceof TestImage) images.push(node)
-      elements.push(node)
-      return node
-    },
+  const images: HTMLImageElement[] = []
+  const create = document.createElement.bind(document)
+  vi.spyOn(document, 'createElement').mockImplementation((tag: string, options?: ElementCreationOptions) => {
+    const node = create(tag, options)
+    if (node instanceof HTMLImageElement) images.push(node)
+    return node
   })
   const face = faceOf(defineUnit({ name: '見本', level: 1, bp: 100, sp: 100 }))
   const card: CardView = {
@@ -57,22 +26,20 @@ it('カード詳細を描き直すと、表示済みのロゴは読み込み完�
   }
   configureCardMetadata({ AA: { name: '見本書房', reading: 'みほんしょぼう', logo: '/maker-logos/AA' } }, {})
 
-  function redrawLogo(): TestElement {
-    elements.length = 0
-    sheetDetailElement(card)
-    return elements.find(node => node.className.split(' ').includes('block-logo'))!
+  function redrawLogo(): HTMLElement {
+    return sheetDetailElement(card)!.querySelector<HTMLElement>('.block-logo')!
   }
 
   const first = redrawLogo()
   expect(first.textContent).toBe('AA')
-  images.find(image => image.src.includes('/maker-logos/AA'))!.dispatchEvent(new Event('load'))
+  const image = images.find((each) => each.src.includes('/maker-logos/AA'))!
+  Object.defineProperties(image, { naturalWidth: { value: 40 }, naturalHeight: { value: 20 } })
+  image.dispatchEvent(new Event('load'))
   expect(first.textContent).toBe('')
   const redrawn = redrawLogo()
   expect(redrawn.textContent).toBe('')
   expect(redrawn.className).toContain('block-logo--image')
-  expect(redrawn.style).toMatchObject({
-    backgroundImage: first.style.backgroundImage,
-    width: '4.4em',
-  })
+  expect(redrawn.style.backgroundImage).toBe(first.style.backgroundImage)
+  expect(redrawn.style.width).toBe('4.4em')
   expect(first.style.backgroundImage).toContain('/maker-logos/AA')
 })
