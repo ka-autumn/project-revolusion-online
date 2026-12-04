@@ -427,7 +427,7 @@ export function visibleIdsOf(state: DuelState, viewer: Player): ReadonlySet<Card
  * 戻せるかの判定（`protocol.ts` の `blockerSince`）のうち、見えたカードの判定は、ここの結果を使う。
  * 見えるようになったカードは、見せるできごとか隠すできごとのどちらかが必ず名指しすることに頼っている。
  * どちらも名指しせずに見え方を変更するできごとを追加する時は、戻せるかへの影響を確認する。
- * 山札のシャッフルで戻せなくなるのは、これとは別の条件である。
+ * 相手の手札にカードが入ることと、山札のシャッフルで戻せなくなるのは、これとは別の条件である。
  */
 export function seenByOf(state: DuelState, before: DuelState, event: DuelEvent): SeenBy {
   const named = cardsNamedBy(event)

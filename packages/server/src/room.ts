@@ -26,6 +26,7 @@ import type {
   DuelFormat,
   DuelState,
   FromClient,
+  GoBackBlocker,
   LegalAction,
   Opponent,
   OpponentKind,
@@ -1435,10 +1436,18 @@ function answer(rooms: Rooms, participant: ParticipantId, chosen: ChoiceAnswer):
   return advance(rooms, room, duel, { ...pending, answers: [...pending.answers, chosen] })
 }
 
-/** 戻れない選択で戻ろうとした人に伝える理由。どちらに当たるかはエンジンに聞く。 */
+/** 戻れない理由ごとの、戻ろうとした人に伝える文言。 */
+const NO_GO_BACK_REASONS: Readonly<Record<GoBackBlocker, string>> = {
+  見た: 'この行動で、非公開情報のカードを見たため、戻れません。',
+  相手の手札に入った: 'この行動で、カードが相手の手札に入ったため、戻れません。',
+  シャッフルした: 'この行動で、山札をシャッフルしたため、戻れません。',
+}
+
+/** 戻れない選択で戻ろうとした人に伝える理由。どれに当たるかはエンジンに聞く。 */
 function noGoBackReason(duel: DuelInRoom, pending: NonNullable<DuelInRoom['pending']>): string {
   const blocker = goBackBlocker(duel.state, pending.action, pending.answers)
-  return blocker === 'シャッフルした' ? 'シャッフルしたので戻れない' : '見てしまったので戻れない'
+  if (blocker === undefined) throw new Error('戻れる選択に、戻れない理由を尋ねた')
+  return NO_GO_BACK_REASONS[blocker]
 }
 
 /** どこまで戻すか。 */
@@ -1455,8 +1464,9 @@ type Rewind = 'ひとつ' | 'すべて'
  * （`mayGoBack`）が決める。比べる先は、取り消せる人なら行動を始める前の盤面、取り消せない人なら続けて
  * 答え始めた時の盤面である。そこから新しく見えたもの（その後に見えなくなったものも含む）があるか、
  * 相手の手札を見たこと・見せたことと山札を読んだこと（ADR-0041・ADR-0042・ADR-0052）か、
- * 山札のシャッフルがログにあれば、戻せない。断る理由（見たか、シャッフルしたか）もエンジンが
- * 決定する（`protocol.ts` の `goBackBlocker`）。ここは、それをそのまま尋ねて従うだけである。
+ * 相手の手札にカードが入ったこと（#433）か、山札のシャッフルがログにあれば、戻せない。どの理由で
+ * 戻れないかもエンジンが決定する（`protocol.ts` の `goBackBlocker`）。ここは、それをそのまま尋ねて
+ * 従うだけで、理由を文言にするだけである。
  *
  * 続けて答えた数が 0 なら、`ひとつ` でも行動そのものを取り消す。戻る先が無いためである。ただし取り消せる
  * のは、行動した側が、行動していない側の答えを受け取る前だけである（`mayCancel`、ADR-0052）。

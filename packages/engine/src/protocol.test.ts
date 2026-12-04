@@ -11,6 +11,7 @@ import {
   courage,
   defineTrap,
   defineUnit,
+  discardOpponentHand,
   drawCards,
   emptyDuelState,
   goBackBlocker,
@@ -22,6 +23,7 @@ import {
   placeTopOfLibrary,
   putOnSquare,
   shuffleLibrary,
+  trackCards,
   triggeredAbility,
 } from './index.js'
 import type {
@@ -50,6 +52,10 @@ function card(id: string): CardInstance {
   return instantiate({ id, card: testCard, owner: '先攻' })
 }
 
+function theirs(id: string): CardInstance {
+  return instantiate({ id, card: testCard, owner: '後攻' })
+}
+
 /** アクティブプレイヤー（先攻）が行動できる、そのフェイズの盤面（`action.test.ts` と同じ）。 */
 function phaseReadyToAct(phase: Phase): DuelState {
   const stocked = PLAYERS.reduce(
@@ -73,8 +79,8 @@ function phaseReadyToAct(phase: Phase): DuelState {
  * プランのコストを、エネルギー 2 枚とスマッシュ 1 枚から支払える盤面。
  *
  * プランするコストはエネルギーかスマッシュを 1 枚フリーズすることである（総合ルール 第3部
- * 第8章 2-3、第2部 第21章 7-5）。**エネルギーは見えていて、スマッシュはどちらのプレイヤーにも
- * 見えない**（同 6-3・7-3）ので、1 つの選択に見える候補と見えない候補が並ぶ。
+ * 第8章 2-3、第2部 第21章 7-5）。エネルギーは見えていて、スマッシュはどちらのプレイヤーにも
+ * 見えない（同 6-3・7-3）ので、1 つの選択に見える候補と見えない候補が並ぶ。
  */
 function beforePlanning(): DuelState {
   const withEnergy = putInZone(phaseReadyToAct('メインフェイズ'), '先攻', 'エネルギーゾーン', [
@@ -110,10 +116,10 @@ describe('答えの並びで行動を適用する', () => {
    * 見えないカードも候補になる（ADR-0008）。
    *
    * プランのコストは自分の裏向きのスマッシュでも支払える（総合ルール 第2部 第21章 7-5）が、
-   * スマッシュはどちらのプレイヤーにも見えない（同 7-3）。**番号で答えるからこそ、見えないまま
-   * 選べる。**
+   * スマッシュはどちらのプレイヤーにも見えない（同 7-3）。番号で答えるからこそ、見えないまま
+   * 選べる。
    *
-   * 見えないまま盤面から押せるように、置き場所は添える（#127）。**中身は載らない。**
+   * 見えないまま盤面から押せるように、置き場所は添える（#127）。中身は載らない。
    */
   it('見えないカードは、見えないまま候補になる', () => {
     const progress = applyWithAnswers(beforePlanning(), PLANNING, [])
@@ -196,8 +202,8 @@ describe('答えの並びで行動を適用する', () => {
  * 1 つの行動の中で選択が 2 回起こる場合（ADR-0008）。
  *
  * プランは、コストの支払い（総合ルール 第3部 第8章 2-3）と、めくりを置き換えるかどうか
- * （同 第4部 第13章 2）の 2 回選ばせる。**2 回目の候補は 1 回目の答えでは変わらないが、
- * 答えの並びが順に消費されることはここで見える。**
+ * （同 第4部 第13章 2）の 2 回選ばせる。2 回目の候補は 1 回目の答えでは変わらないが、
+ * 答えの並びが順に消費されることはここで見える。
  */
 describe('1 つの行動で 2 回選ぶ', () => {
   const replacing = defineUnit({
@@ -212,7 +218,7 @@ describe('1 つの行動で 2 回選ぶ', () => {
   /**
    * コストのエネルギーが 2 枚あり、置換効果を持つユニットがスクエアにいる盤面。
    *
-   * エネルギーを 2 枚置いているのは、**1 枚では選択にならない**ためである。候補が 1 つで
+   * エネルギーを 2 枚置いているのは、1 枚では選択にならないためである。候補が 1 つで
    * 選ばないことも選べないなら聞かれない（`applyWithAnswers`）。
    */
   function withReplacement(): DuelState {
@@ -236,7 +242,7 @@ describe('1 つの行動で 2 回選ぶ', () => {
    * 候補は能力であってカードではない。#110。
    *
    * 置換効果は常在型能力なので、能力の側は自分がどのカードから出たかを覚えていない。それでも
-   * **どのユニットが生み出しているかは盤面から分かる**（総合ルール 第4部 第4章 1）ので、
+   * どのユニットが生み出しているかは盤面から分かる（総合ルール 第4部 第4章 1）ので、
    * `chosenPlanReplacement`（`action.ts`）がそのユニットと組にして選ばせる。発生源を持たない
    * 能力として並べると、選ぶ側に「どのユニットの能力か」が伝わらない。
    */
@@ -258,7 +264,7 @@ describe('1 つの行動で 2 回選ぶ', () => {
    * 同じ行動の中でも、聞かれていることは変わる。
    *
    * 候補だけを見せても、それがコストの支払いなのか置き換えるかどうかなのかは分からない。
-   * **何を聞かれているかが分からないまま選ばせない**ために、種類を載せている。
+   * 何を聞かれているかが分からないまま選ばせないために、種類を載せている。
    */
   it('1 回目と 2 回目で、何のための選択かが変わる', () => {
     const first = applyWithAnswers(withReplacement(), PLANNING, [])
@@ -272,10 +278,10 @@ describe('1 つの行動で 2 回選ぶ', () => {
 })
 
 /**
- * #127。見えていない候補は、**盤面のどこにあるか**を持つ。
+ * #127。見えていない候補は、盤面のどこにあるかを持つ。
  *
- * 識別子を出さずに、盤面の裏向きの札と候補の番号を結び付けるためである。**見えないままである
- * ことは崩れない**——ゾーンごとの枚数・並び・向きは今も届いている（`wire.ts` の
+ * 識別子を出さずに、盤面の裏向きの札と候補の番号を結び付けるためである。見えないままである
+ * ことは崩れない——ゾーンごとの枚数・並び・向きは今も届いている（`wire.ts` の
  * `WireVisibleCard`）ので、位置はその言い直しにしかならない。
  */
 describe('見えていない候補の置き場所', () => {
@@ -308,8 +314,8 @@ describe('見えていない候補の置き場所', () => {
   })
 
   /**
-   * `wire.test.ts` の「通信内容に現れないもの」と同じ確かめ方。位置を足しても、**カードの
-   * 中身も識別子も現れない。**
+   * `wire.test.ts` の「通信内容に現れないもの」と同じ確かめ方。位置を足しても、カードの
+   * 中身も識別子も現れない。
    */
   it('カードの中身も識別子も現れない', () => {
     const progress = applyWithAnswers(withSmashes(), PLANNING, [])
@@ -323,7 +329,7 @@ describe('見えていない候補の置き場所', () => {
 
   /**
    * 山札の中は持ち主であっても見てはならない（総合ルール 第2部 第21章 2-2）。1 枚ずつ並べる
-   * 場所も画面に無いので、**位置も出さない。** 深さだけが分かると、そこだけ新しく読み取れる
+   * 場所も画面に無いので、位置も出さない。深さだけが分かると、そこだけ新しく読み取れる
    * ものが増える。
    */
   it('山札にあるカードは置き場所を持たない', () => {
@@ -743,7 +749,7 @@ describe('効果が選ぶトラップゾーンのカードの候補', () => {
 })
 
 /**
- * #14。**選ぶ余地が無いなら聞かない。**
+ * #14。選ぶ余地が無いなら聞かない。
  *
  * 候補が 1 つで、選ばないことも選べないなら、答えは 1 通りしかない。押させても盤面は同じ
  * ところへ進むので、押させない。
@@ -810,7 +816,7 @@ describe('選ぶ余地が無い選択', () => {
 /**
  * #14。バンクから解決する能力を選ぶ（総合ルール 第2部 第21章 11-3）。
  *
- * 候補はカードではなく能力である。**どのカードから出た能力かまでは見せられる**ので、裏向きの
+ * 候補はカードではなく能力である。どのカードから出た能力かまでは見せられるので、裏向きの
  * カードと同じ扱いにはしない。
  */
 describe('バンクの能力を選ぶ', () => {
@@ -1459,7 +1465,7 @@ describe('何のための選択か', () => {
  * #122。効果が選ばせている場面は、種類（`ChoicePurpose`）だけではどれも `効果の対象` になる。
  * どのカードの効果かが分かれば場面は絞れるので、発生源のカードを載せる。
  *
- * **載せるのは識別子だけである。** 名前も文言も engine は持たない（ADR-0001）。
+ * 載せるのは識別子だけである。名前も文言も engine は持たない（ADR-0001）。
  */
 describe('選ばせているカード', () => {
   const SOURCE = '選ばせるユニット'
@@ -1526,7 +1532,7 @@ describe('選ばせているカード', () => {
   })
 
   /**
-   * **見えていない発生源は落とす。** 見えていないものの名前を作らない（#95）のと同じ理由で、
+   * 見えていない発生源は落とす。見えていないものの名前を作らない（#95）のと同じ理由で、
    * 識別子も渡さない。バンクにある能力はカードとは別に存在する（総合ルール 第2部 第1章 5-1）
    * ので、選ばせている当のカードが場を離れて見えなくなる場面は起こりうる。
    */
@@ -1547,7 +1553,7 @@ describe('選ばせているカード', () => {
 })
 
 /**
- * #142。選ぶ人が見るのは**その選択が起きている盤面**であり、そこで新しく見えたものがあれば
+ * #142。選ぶ人が見るのはその選択が起きている盤面であり、そこで新しく見えたものがあれば
  * その行動は戻せない。見てから取り消して別の手を打てると、山札の 1 番上を覗く手立てになる。
  */
 describe('戻れるかどうか', () => {
@@ -1715,20 +1721,6 @@ describe('戻れるかどうか', () => {
       expect(progress.choice.mayGoBack).toBe(true)
     })
 
-    // 総合ルール 第2部 第21章 4-3。相手の手札は見えないので、相手が引いたカードは選ぶ人に見えない。
-    it('相手にだけ見えるようになったカードがあっても、戻れる（ADR-0052・#142）', () => {
-      const started = waitingFor(function* (duel) {
-        yield* drawCards('後攻', 1)
-        yield* choose(duel.enemies())
-      })
-
-      const progress = applyWithAnswers(started, PASS, [])
-
-      expectChoice(progress)
-      expect(cardsIn(progress.board, '後攻', '手札').map((each) => each.id)).toEqual(['後攻の山札0'])
-      expect(progress.choice.mayGoBack).toBe(true)
-    })
-
     // 比べる先より前に見えたカードは対象にしない。ログ全体を比べると、ここが戻れなくなる。
     it('前の行動で山札の 1 番上が見えて山札へ戻っていても、次の行動の選択は戻れる（ADR-0052・#142）', () => {
       const previous = afterAction(function* (duel) {
@@ -1787,7 +1779,164 @@ describe('戻れるかどうか', () => {
     })
   })
 
-  // ADR-0052・#142。断る理由を選ぶための値で、決定するのは `mayGoBack` と同じエンジンである。
+  // 開発者の決定（#433、2026-11-29・2026-12-04）。相手の手札に混ざったカードは、実際の卓では見分けて
+  // 取り戻せないので、行動の中で入ったら戻せない。どこから入ったかは問わない。
+  describe('相手の手札にカードが入った後', () => {
+    /** 敵を 1 枚、持ち主の手札に戻す。 */
+    function* bounce(duel: DuelView) {
+      const [enemy] = duel.enemies()
+      if (enemy !== undefined) yield* placeInZone(enemy, '手札に加える')
+    }
+
+    const bounceThenChoose = function* (duel: DuelView) {
+      yield* choose(duel.enemies())
+      yield* bounce(duel)
+      yield* chooseAtMostOne(duel.enemies())
+    }
+
+    // 総合ルール 第2部 第21章 1-2。手札に加えるカードは、持ち主の手札へ行く。
+    it('敵を持ち主の手札に戻した後の選択は、戻れない（#433、2026-11-29 の決定）', () => {
+      const started = waitingFor(bounceThenChoose)
+
+      const first = applyWithAnswers(started, PASS, [])
+      expectChoice(first)
+      expect(first.choice.mayGoBack).toBe(true)
+      const second = applyWithAnswers(started, PASS, [0])
+
+      expectChoice(second)
+      expect(cardsIn(second.board, '後攻', '手札')).toHaveLength(1)
+      expect(second.choice).toMatchObject({ answered: 1, mayCancel: true, mayGoBack: false })
+      expect(goBackBlocker(started, PASS, [0])).toBe('相手の手札に入った')
+    })
+
+    // 総合ルール 第2部 第21章 1-5・4-3。相手の手札は見えないので、相手が引いたカードは選ぶ人に見えない。
+    it('相手が引いた後の選択は、見えたカードが無くても戻れない（#433、2026-12-04 の決定）', () => {
+      const started = waitingFor(function* (duel) {
+        yield* drawCards('後攻', 1)
+        yield* choose(duel.enemies())
+      })
+
+      const progress = applyWithAnswers(started, PASS, [])
+
+      expectChoice(progress)
+      expect(cardsIn(progress.board, '後攻', '手札').map((each) => each.id)).toEqual(['後攻の山札0'])
+      expect(progress.choice.mayGoBack).toBe(false)
+      expect(goBackBlocker(started, PASS, [])).toBe('相手の手札に入った')
+    })
+
+    // ADR-0052。行動していない側は、自分が続けて答え始めた盤面と比べる。その間に、支配者が山札の
+    // 1 番上を自分の手札に加えると、答えている側から見て相手の手札に入る。
+    it('相手が続けて答えている間に支配者の手札にカードが入ったら、相手は戻れない（#433、2026-11-29 の決定）', () => {
+      const started = waitingFor(
+        function* () {
+          yield* discardOpponentHand(1)
+          yield* placeTopOfLibrary('手札に加える')
+          yield* discardOpponentHand(1)
+        },
+        [],
+        putInZone(waitingToReveal(), '後攻', '手札', [theirs('相手の札1'), theirs('相手の札2'), theirs('相手の札3')]),
+      )
+
+      const second = applyWithAnswers(started, PASS, [0])
+
+      expectChoice(second)
+      expect(second.choice).toMatchObject({ player: '後攻', answered: 1, mayGoBack: false })
+      expect(goBackBlocker(started, PASS, [0])).toBe('相手の手札に入った')
+    })
+
+    it('入ったカードが同じ行動の中でまた出ていっても、戻れない（#433、2026-11-29 の決定）', () => {
+      const started = waitingFor(function* (duel) {
+        yield* bounce(duel)
+        // 相手の手札は戻した 1 枚だけなので、聞かずに捨てる（総合ルール 第4部 第10章 2）。
+        yield* discardOpponentHand(1)
+        yield* choose(['ア', 'イ'])
+      })
+
+      const progress = applyWithAnswers(started, PASS, [])
+
+      expectChoice(progress)
+      expect(cardsIn(progress.board, '後攻', '手札')).toEqual([])
+      expect(progress.choice.mayGoBack).toBe(false)
+    })
+
+    it('前の行動で相手の手札に入っていても、次の行動の選択は戻れる（#433、2026-11-29 の決定）', () => {
+      const previous = afterAction(bounce)
+      const started = waitingFor(
+        function* () {
+          yield* choose(['ア', 'イ'])
+        },
+        [],
+        previous,
+      )
+
+      const progress = applyWithAnswers(started, PASS, [])
+
+      expectChoice(progress)
+      expect(cardsIn(progress.board, '後攻', '手札')).toHaveLength(1)
+      expect(progress.choice.mayGoBack).toBe(true)
+    })
+
+    it('自分の手札にカードが入った後の選択は、戻れる（#433、2026-11-29 の決定）', () => {
+      const started = waitingFor(
+        function* (duel) {
+          const [top] = duel.discardPile()
+          if (top !== undefined) yield* placeInZone(top, '手札に加える')
+          yield* choose(duel.enemies())
+        },
+        [card('捨札の札')],
+      )
+
+      const progress = applyWithAnswers(started, PASS, [])
+
+      expectChoice(progress)
+      expect(cardsIn(progress.board, '先攻', '手札').map((each) => each.id)).toContain('捨札の札')
+      expect(progress.choice.mayGoBack).toBe(true)
+    })
+
+    // ADR-0079。追跡の識別子が「相手の手札に、前の盤面には無かったのに今はある」で振り直す場面と、
+    // 戻れなくなる場面がそろう。
+    it.each([
+      ['敵を持ち主の手札に戻す', bounce, '後攻', true],
+      [
+        '自分の捨札のカードを自分の手札に加える',
+        function* (duel: DuelView) {
+          const [top] = duel.discardPile()
+          if (top !== undefined) yield* placeInZone(top, '手札に加える')
+        },
+        '先攻',
+        false,
+      ],
+      [
+        '相手が引く',
+        function* () {
+          yield* drawCards('後攻', 1)
+        },
+        '後攻',
+        true,
+      ],
+    ] as const)('%s と、追跡の識別子の振り直しと戻れなくなることがそろう（ADR-0079・#433）', (_, effect, owner, mixed) => {
+      const started = waitingFor(
+        function* (duel) {
+          yield* effect(duel)
+          yield* choose(['ア', 'イ'])
+        },
+        [card('捨札の札')],
+      )
+      const progress = applyWithAnswers(started, PASS, [])
+      expectChoice(progress)
+      const held = new Set(cardsIn(started, owner, '手札').map((each) => each.id))
+      const entered = cardsIn(progress.board, owner, '手札').find((each) => !held.has(each.id))
+      if (entered === undefined) throw new Error('手札に入ったカードがあるはずだった')
+
+      const sent = trackCards(undefined, started, '先攻')
+      const next = trackCards(sent, progress.board, '先攻')
+
+      expect(next.ids.get(entered.id) !== sent.ids.get(entered.id)).toBe(mixed)
+      expect(progress.choice.mayGoBack).toBe(!mixed)
+    })
+  })
+
+  // ADR-0052・#142・#433。断る理由を選ぶための値で、決定するのは `mayGoBack` と同じエンジンである。
   describe('戻れない理由', () => {
     const blockerFor = (effect: (duel: DuelView) => EffectStep<void>) => goBackBlocker(waitingFor(effect), PASS, [])
 
@@ -1822,6 +1971,48 @@ describe('戻れるかどうか', () => {
       })
 
       expect([seenFirst, shuffledFirst]).toEqual(['見た', '見た'])
+    })
+
+    // 開発者の決定（#433、2026-12-04）。2 つ以上に当たる時は、見た → 相手の手札 → シャッフル の順で 1 つ。
+    it('見たことと相手の手札の両方があれば、順番によらず「見た」（#433、2026-12-04 の決定）', () => {
+      const seenFirst = blockerFor(function* (duel) {
+        yield* placeTopOfLibrary('捨札に置く')
+        yield* drawCards('後攻', 1)
+        yield* choose(duel.enemies())
+      })
+      const handFirst = blockerFor(function* (duel) {
+        yield* drawCards('後攻', 1)
+        yield* placeTopOfLibrary('捨札に置く')
+        yield* choose(duel.enemies())
+      })
+
+      expect([seenFirst, handFirst]).toEqual(['見た', '見た'])
+    })
+
+    it('相手の手札とシャッフルの両方があれば、順番によらず「相手の手札に入った」（#433、2026-12-04 の決定）', () => {
+      const handFirst = blockerFor(function* (duel) {
+        yield* drawCards('後攻', 1)
+        yield* shuffleLibrary()
+        yield* choose(duel.enemies())
+      })
+      const shuffledFirst = blockerFor(function* (duel) {
+        yield* shuffleLibrary()
+        yield* drawCards('後攻', 1)
+        yield* choose(duel.enemies())
+      })
+
+      expect([handFirst, shuffledFirst]).toEqual(['相手の手札に入った', '相手の手札に入った'])
+    })
+
+    it('見たこと・相手の手札・シャッフルのすべてがあれば「見た」（#433、2026-12-04 の決定）', () => {
+      const blocker = blockerFor(function* (duel) {
+        yield* shuffleLibrary()
+        yield* drawCards('後攻', 1)
+        yield* placeTopOfLibrary('捨札に置く')
+        yield* choose(duel.enemies())
+      })
+
+      expect(blocker).toBe('見た')
     })
 
     it('戻れる選択には、理由が無い（ADR-0052・#142）', () => {
