@@ -11,7 +11,7 @@ vi.mock('./card-art.js', () => ({
 
 afterEach(() => vi.restoreAllMocks())
 
-it('カード詳細を描き直すと、表示済みのロゴは読み込み完了を再び待たず最初から表示される', () => {
+it('カード詳細を描き直すと、表示済みのロゴは読み込み完了を再び待たず最初から表示される', async () => {
   const images: HTMLImageElement[] = []
   const create = document.createElement.bind(document)
   vi.spyOn(document, 'createElement').mockImplementation((tag: string, options?: ElementCreationOptions) => {
@@ -24,7 +24,7 @@ it('カード詳細を描き直すと、表示済みのロゴは読み込み完�
     ...faceFieldsOf(face), kind: '表', id: 'sample', controlledBy: '自分', ownedBy: undefined,
     orientation: 'リリース', damage: 0, modified: undefined, grantedKeywords: [], pending: [], makerSymbols: ['AA'],
   }
-  configureCardMetadata({ AA: { name: '見本書房', reading: 'みほんしょぼう', logo: '/maker-logos/AA' } }, {})
+  configureCardMetadata({ AA: { name: '見本書房', reading: 'みほんしょぼう', logo: '/maker-logos/AA' } })
 
   function redrawLogo(): HTMLElement {
     return sheetDetailElement(card)!.querySelector<HTMLElement>('.block-logo')!
@@ -35,7 +35,7 @@ it('カード詳細を描き直すと、表示済みのロゴは読み込み完�
   const image = images.find((each) => each.src.includes('/maker-logos/AA'))!
   Object.defineProperties(image, { naturalWidth: { value: 40 }, naturalHeight: { value: 20 } })
   image.dispatchEvent(new Event('load'))
-  expect(first.textContent).toBe('')
+  await vi.waitFor(() => expect(first.textContent).toBe(''))
   const redrawn = redrawLogo()
   expect(redrawn.textContent).toBe('')
   expect(redrawn.className).toContain('block-logo--image')

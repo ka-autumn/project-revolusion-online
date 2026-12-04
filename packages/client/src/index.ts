@@ -106,7 +106,6 @@ import {
   shownPickerElement,
   choosesFrom,
   confirmElement,
-  deckEditorElement,
   deckListElement,
   duelElement,
   awaitingElement,
@@ -130,7 +129,6 @@ import type {
   AskHandlers,
   BoardPicking,
   ChosenRules,
-  DeckEditorHandlers,
   DeckListHandlers,
   ListZone,
   MyShareHandlers,
@@ -173,6 +171,9 @@ import { settlePhoneFocus } from './phone-focus.js'
 import { openPayList, settlePayState } from './pay-list.js'
 import type { PayEvent, PayState } from './pay-list.js'
 import { BUILD_FAILED, removeScreen, showScreen } from './screen-root.js'
+import { DeckEditor } from './deck-editor.js'
+import type { DeckEditorHandlers, DeckEditorProps } from './deck-editor.js'
+import { h } from 'preact'
 
 /**
  * クライアントの起動点。
@@ -553,9 +554,9 @@ interface ScrollPosition {
 /**
  * 印（`render.ts` の `KEEP_SCROLL`）の付いた一覧の、スクロールした位置。描き直した後に戻す。
  *
- * 一覧を丸ごと作り直すので、位置は要素と一緒に消える。印の値で、作り直した後の要素と結び付ける。
- * 縦（`scrollTop`）だけでなく横（`scrollLeft`）も戻す——1 行表示を狭い幅で横にスクロールした状態で
- * ＋・−を押すと描き直しが起きるが、横の位置まで戻さないと、そのたびに左端へ戻ってしまう（#207）。
+ * 命令的に組み立てる画面は一覧を丸ごと作成し直すので、位置は要素と一緒に消える。属性の値で、作成し直した
+ * 後の要素と結び付ける。縦（`scrollTop`）だけでなく横（`scrollLeft`）も戻す——狭い幅で横にスクロール
+ * した状態で描き直しが起きるたびに、左端へ戻ってしまうためである（#207）。
  */
 function scrollPositions(root: HTMLElement): ReadonlyMap<string, ScrollPosition> {
   const positions = new Map<string, ScrollPosition>()
@@ -632,12 +633,68 @@ function ownShareLinkOf(share: WireShare): string {
 }
 
 /**
+ * デッキを組む画面の部品（`deck-editor.tsx`）に渡すもの。出さない時は `undefined`。
+ *
+ * この画面は部品が描き、`draw` が組み立てるかたまりの前に置く（`screen-root.tsx`、ADR-0078）。
+ */
+function deckEditorPropsOf(session: Session, link: Link, building: DeckBuilding, phone: PhoneControl | undefined): DeckEditorProps | undefined {
+  const stage = session.stage
+  const { builder } = building
+  const pool = session.pool
+  const owned = session.ownedDecks
+  // ロビーを離れたら出さないが、組みかけは覚えたままにする。
+  if (stage.kind !== 'ロビー' || link.kind !== '繋がっている' || pool === undefined || owned === undefined) return undefined
+  if (builder.screen !== 'デッキを組む' || builder.draft === undefined) return undefined
+
+  const draft = builder.draft
+
+  return {
+    view: {
+      name: draft.name,
+      editingName: builder.editingName,
+      description: draft.description,
+      count: draft.cards.length,
+      unsaved: hasUnsavedChanges(draft, owned),
+      saved: draft.deck !== undefined,
+      savable: builder.waiting.kind === '無し' && !hasUnusableCards(pool, draft),
+      check: checkView(draft, building.checking, session.checked, pool),
+      // 絞り込むのはプールの一覧だけである。デッキに入っているカードは、条件に合わなくても表示する。
+      pool: poolRows(filterPool(pool, builder.filter), draft),
+      poolTotal: pool.length,
+      poolView: builder.poolView,
+      poolShown: builder.poolShown,
+      filter: builder.filter,
+      filterChoices: filterChoicesOf(pool, session.makers, session.workReadings),
+      filterOpen: builder.filterOpen,
+      openFolds: builder.openFilterFolds,
+      detailOpen: builder.detailOpen,
+      deck: deckRows(pool, draft),
+      detail: (key) => cardDetailOf(pool, key, phone !== undefined, session.makers),
+      pinned: builder.pinned,
+      restrictions: stage.restrictions,
+      rules: builder.rules,
+      refusal: builder.refusal,
+      labels: autoLabelsOf(pool, draft, undefined),
+      levelBars: levelBreakdownOf(pool, draft),
+      typeCounts: typeCountsOf(pool, draft),
+      starTotal: starTotalOf(pool, draft),
+      modal: builder.modal,
+      phone,
+    },
+    handlers: building.editor,
+    makerCatalog: session.makers ?? {},
+    expansionCodes: session.expansionCodes ?? {},
+  }
+}
+
+/**
  * いまの状態を丸ごと描き直す。
  *
  * 差分を当てずに毎回作り直している。盤面も差分ではなくまるごと届く（`wire.ts`）ので、
  * 追いつかせるものが無い。
  *
  * `root` は `#board` そのものではなく、根の部品が持つかたまりの要素（`screen-root.tsx`、ADR-0078）。
+ * `board` は `#board` で、かたまりの前に置いた部品（デッキを組む画面）もこの中にある。
  * 根の部品の組み立てとして呼ぶので、投げると根の部品が受け止める。
  *
  * `overlay` は盤面の一部ではなく、いま出す分だけを呼ぶ側（`mount` のタイマー）が渡す。
@@ -646,6 +703,7 @@ function ownShareLinkOf(share: WireShare): string {
  */
 function draw(
   root: HTMLElement,
+  board: HTMLElement,
   session: Session,
   link: Link,
   connection: Connection,
@@ -659,7 +717,7 @@ function draw(
   phonePending: PhonePending | undefined,
 ): void {
   // 打ち込みかけの場所は描き直すと消える。打っていた人には返す（`lobbyElement`）。
-  configureCardMetadata(session.makers ?? {}, session.expansionCodes ?? {})
+  configureCardMetadata(session.makers ?? {})
   const typing = document.activeElement?.classList.contains('lobby__name') === true
   // 「これにする」をマウスで押すと手はボタンにあるので、断りの返事による描き直しでは押した経路によらず返す。
   const refusalArrived = naming.takeRefusalArrived()
@@ -723,47 +781,6 @@ function draw(
           phone,
         },
         building.list,
-      ),
-    )
-  }
-
-  if (builderOpen && builder.screen === 'デッキを組む' && builder.draft !== undefined) {
-    const draft = builder.draft
-    root.append(
-      deckEditorElement(
-        {
-          name: draft.name,
-          editingName: builder.editingName,
-          description: draft.description,
-          count: draft.cards.length,
-          unsaved: hasUnsavedChanges(draft, owned),
-          saved: draft.deck !== undefined,
-          savable: builder.waiting.kind === '無し' && !hasUnusableCards(pool, draft),
-          check: checkView(draft, building.checking, session.checked, pool),
-          // 絞り込むのはプールの一覧だけである。デッキに入っているカードは、条件に合わなくても出す。
-          pool: poolRows(filterPool(pool, builder.filter), draft),
-          poolTotal: pool.length,
-          poolView: builder.poolView,
-          poolShown: builder.poolShown,
-          filter: builder.filter,
-          filterChoices: filterChoicesOf(pool, session.makers, session.workReadings),
-          filterOpen: builder.filterOpen,
-          openFolds: builder.openFilterFolds,
-          detailOpen: builder.detailOpen,
-          deck: deckRows(pool, draft),
-          detail: (key) => cardDetailOf(pool, key, phone !== undefined, session.makers),
-          pinned: builder.pinned,
-          restrictions: stage.restrictions,
-          rules: builder.rules,
-          refusal: builder.refusal,
-          labels: autoLabelsOf(pool, draft, undefined),
-          levelBars: levelBreakdownOf(pool, draft),
-          typeCounts: typeCountsOf(pool, draft),
-          starTotal: starTotalOf(pool, draft),
-          modal: builder.modal,
-          phone,
-        },
-        building.editor,
       ),
     )
   }
@@ -1429,7 +1446,7 @@ function draw(
   restoreScroll(root, scrolled)
   restoreTyping(root, typingDeck)
   // スマートフォンのシートの手の置き直しと、外の止め方（ADR-0034）。手の置き直しは、直前の `restoreTyping` を上書きする。
-  settlePhoneFocus(root, phonePending)
+  settlePhoneFocus(board, phonePending)
 
   settleFocus(root, focusMemory)
 }
@@ -2010,10 +2027,10 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
         redraw()
       },
       onFilter: (filter) => {
-        // 一覧が変わるので、先頭から見せる。打ち込んでいる手は `draw` が戻す。
+        // 一覧が変化するので、先頭から見せる。
         updateBuilder({ ...builder, filter, poolShown: POOL_BATCH[builder.poolView] })
         redraw()
-        const list = root.querySelector<HTMLElement>(`[data-keep-scroll="プール"]`)
+        const list = root.querySelector<HTMLElement>('.deckbuild .pool')
         if (list !== null) list.scrollTop = 0
       },
       onFilterOpen: (filterOpen) => {
@@ -2032,7 +2049,7 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
       onPoolView: (poolView) => {
         updateBuilder({ ...builder, poolView, poolShown: POOL_BATCH[poolView] })
         redraw()
-        const list = root.querySelector<HTMLElement>(`[data-keep-scroll="プール"]`)
+        const list = root.querySelector<HTMLElement>('.deckbuild .pool')
         if (list !== null) {
           list.scrollTop = 0
           list.scrollLeft = 0
@@ -2043,7 +2060,7 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
         redraw()
       },
       onToggleDetail: () => {
-        // 描き直さない。開閉は render.ts が押した場で class を直接切り替えている。
+        // 描き直さない。開閉は詳細の部品（`pool-detail.tsx`）がその場で切り替えている。
         updateBuilder({ ...builder, detailOpen: !builder.detailOpen })
       },
       onBack: () => {
@@ -2470,11 +2487,14 @@ export function mount(root: HTMLElement, options: MountOptions): () => void {
         scroll = scrolled.scroll
       }
       const phone: PhoneControl | undefined = isPhoneWidth() ? phoneControl() : undefined
+      const deckBuilding = building()
+      const editor = deckEditorPropsOf(session, link, deckBuilding, phone)
       let drawn = false
       showScreen(root, {
         kind: 'かたまり',
+        component: editor === undefined ? undefined : h(DeckEditor, editor),
         build: (chunk) => {
-          draw(chunk, session, link, connection, overlay, picking(), lobby(), naming(), building(), duelInteraction(), phone, pending)
+          draw(chunk, root, session, link, connection, overlay, picking(), lobby(), naming(), deckBuilding, duelInteraction(), phone, pending)
           drawn = true
         },
       })

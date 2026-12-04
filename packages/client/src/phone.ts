@@ -3,7 +3,7 @@
  *
  * どのタブを見ているか・シートを開いているか・畳んだ欄を開いているか。通信にも、保存するデータにも
  * 混ぜない。幅 769px 以上（PC）では、この状態があっても何も出さない・何も変えない——呼ぶ側（`index.ts`）が
- * `isPhoneWidth` が偽の間は `PhoneControl` を渡さず、描く側（`render.ts`）は渡されなければスマートフォン向けの
+ * `isPhoneWidth` が偽の間は `PhoneControl` を渡さず、描く側（`render.ts` と各画面の部品）は渡されなければスマートフォン向けの
  * 部品を作らない。幅を戻したときに PC の画面が壊れないのは、そのためである。
  */
 import type { AreaSheetOpen } from './phone-area.js'
@@ -337,7 +337,7 @@ export function tabAfterKey<T>(tabs: readonly T[], current: T, key: string): T |
 
 /**
  * 畳んでいても、いまの形式とリストが分かるようにする、デッキの設定の開閉のボタンの見出し。
- * 選んでいなければ、選ぶところ（`render.ts` の `rulesPicker`）が先頭を選んだ形で出すのと同じものを言う。
+ * 選んでいなければ、選ぶところ（`rules-picker.tsx` の `RulesPicker`）が先頭を選んだ形で表示するのと同じものを言う。
  */
 export function rulesSummaryOf(
   formats: readonly string[],
@@ -355,6 +355,11 @@ export function rulesSummaryOf(
 
   return `${format ?? formats[0] ?? ''}・${list}`
 }
+
+/** タブの要素の `id`。タブが出す中身は `aria-labelledby` でこれを指す。 */
+export const phoneTabId = (name: string, value: string): string => `phone-tab-${name}-${value}`
+/** タブが出す中身の `id`。1 つのタブが複数の塊を出すので、`at` で塊を分ける。 */
+export const phonePanelId = (name: string, value: string, at: number): string => `phone-panel-${name}-${value}-${at}`
 
 /** シートを開いた押せるものに付ける印（`data-phone-opener`）。閉じたとき、手をここへ戻す。 */
 export const PHONE_OPENER = 'phoneOpener'

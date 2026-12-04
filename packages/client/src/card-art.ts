@@ -299,21 +299,11 @@ async function finishResize(job: ResizeJob): Promise<void> {
   }
 }
 
-export function applyCardArtwork(node: HTMLElement, card: FaceFields, big: boolean): void {
-  node.classList.add('card-art-face')
-  node.classList.toggle('card-art-nonunit', card.type !== 'ユニット')
-  node.classList.toggle('card-art-trap', card.type === 'トラップ')
-  const bottom = node.querySelector('.card__bottom'), title = node.querySelector('.card__title')
-  if (!big && bottom !== null && title !== null) bottom.prepend(title)
-  const body = node.querySelector('.card__lines')
-  if (big && body !== null && card.artwork?.flavor) {
-    const flavor = document.createElement('p'); flavor.className = 'card-art-flavor'; flavor.textContent = '【' + card.artwork.flavor + '】'; body.prepend(flavor)
-  }
-  if (bottom !== null) {
-    const footer = document.createElement('div'); footer.className = 'card-art-footer'
-    for (const part of [bottom.querySelector('.card__traits'), bottom.querySelector('.card__stats')]) if (part !== null) footer.append(part)
-    if (footer.childElementCount > 0) bottom.append(footer)
-  }
+/**
+ * 面の要素に絵を当てる。面の中の並びは面の部品（`card-face.tsx`）が描くので、ここは要素の CSS 変数だけを
+ * 設定する。面が文書に置かれた後で、寸法を測って縮小した画像に替える。
+ */
+export function applyCardArtwork(node: HTMLElement, card: Pick<FaceFields, 'artwork'>): void {
   requestAnimationFrame(() => fitCardText(node))
   const url = card.artwork?.url === undefined ? undefined : artworkUrl(card.artwork.url)
   const original = url === undefined ? undefined : mountedImages.get(url)?.image ?? shown.get(url)

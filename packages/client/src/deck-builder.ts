@@ -227,7 +227,7 @@ export type DeckEditorModal = '解説'
  * カード一覧の表示の形ごとの、一度に描く枚数（ADR-0028）。
  *
  * 1 行表示はカード表示より 1 件が軽いので、多めに描く。枠を埋めきらなくてもよい——末尾が見えて
- * いれば続けて描き足す（`render.ts` の `poolListElement`）。
+ * いれば続けて描き足す（`pool-list.tsx` の `PoolList`）。
  */
 export const POOL_BATCH: Readonly<Record<PoolView, number>> = { カード: 24, 一覧: 60 }
 
@@ -283,6 +283,9 @@ export function newDraft(): DeckDraft {
 
 /** デッキの名前の長さの上限（`server` の `owned-deck.ts` の `DECK_NAME_LIMIT` と同じ。数えるのはコードポイント）。 */
 export const DECK_NAME_LIMIT = 40
+
+/** デッキの解説として受け取る長さの上限（`server` の `owned-deck.ts` の `DECK_DESCRIPTION_LIMIT` と同じ）。 */
+export const DECK_DESCRIPTION_LIMIT = 1000
 
 const DUPLICATE_SUFFIX = '（コピー）'
 
@@ -1071,7 +1074,7 @@ function limitsOf(list: WireLobbyRestrictionList | undefined): CardLimits | unde
 /**
  * ロビーで選んでいるルールを、判定するルールにする。選ばなかったものは、サーバと同じ既定にする
  * （`room.ts` の `rulesFor`）——形式は構築戦、リストは先頭のもの（無ければ制限なし）。選ぶところ
- * （`render.ts` の `rulesPicker`）も同じ既定を選んだ形で出すので、出ているものと判定がずれない。
+ * （`rules-picker.tsx` の `RulesPicker`）も同じ既定を選んだ形で表示するので、表示と判定がずれない。
  */
 export function judgedRulesOf(chosen: ChosenRules, restrictions: readonly WireLobbyRestrictionList[]): JudgedRules {
   const format = chosen.format ?? '構築戦'

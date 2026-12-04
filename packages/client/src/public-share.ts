@@ -77,7 +77,7 @@ export async function mountPublicShare(root: HTMLElement, options: PublicShareMo
 
   function render(): void {
     show(() => {
-      configureCardMetadata(share.makers ?? {}, {})
+      configureCardMetadata(share.makers ?? {})
       const onLogin = (): void => rememberPendingShare(sessionStorage, options.key)
       return publicShareElement(share, publicCardSections(share.cards), options.signInUrl, onLogin, copyState, startCopy)
     })
