@@ -295,7 +295,7 @@ function inRegion<T extends HTMLElement>(node: T, region: Region): T {
   return node
 }
 
-/* ---------- カードの面（ADR-0027） ---------- */
+/* ---------- SVG の要素 ---------- */
 
 const SVG_NS = 'http://www.w3.org/2000/svg'
 
@@ -305,6 +305,8 @@ function svgElement(tag: string, attributes: Readonly<Record<string, string>>): 
 
   return node
 }
+
+/* ---------- カードの面（ADR-0027） ---------- */
 
 /** 盤面のカードの見える面（`CardFace`）の橋渡し（ADR-0078）。 */
 function faceElement(card: CardView, options: FaceOptions = {}): HTMLElement {

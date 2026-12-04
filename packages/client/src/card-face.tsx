@@ -32,7 +32,7 @@ export const LEVEL_ICON_URL: Readonly<Record<Color, string>> = {
 
 /** 面を組み立てるときのオプション。 */
 export interface FaceOptions {
-  /** 詳細（拡大）として出すか。テキストの枠が付き、並びが変化する。 */
+  /** 詳細（拡大）として表示するか。テキストの枠が付き、並びが変化する。 */
   readonly big?: boolean
   /** 別に全文がある詳細では false にして、面の本文欄を省く。 */
   readonly showText?: boolean
