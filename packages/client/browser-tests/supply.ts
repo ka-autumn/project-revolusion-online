@@ -8,7 +8,8 @@ import type { Card } from '@revolution/engine'
  * `pnpm test:browser` が立つようにするためである。
  */
 export const pool: Readonly<Record<string, Card>> = Object.fromEntries(
-  Array.from({ length: 15 }, (_, index) => [
+  // デッキ構築のカード一覧は最初の 24 枚だけ面を描くので、続きの描き足しが何度も起きる種類の数にする。
+  Array.from({ length: 150 }, (_, index) => [
     `BROWSER-${index}`,
     defineUnit({ name: `テスト・画面${index}`, level: 0, bp: 100, sp: 100, moveIcon: ['上'] }),
   ]),
@@ -19,7 +20,7 @@ export const presets = [
   {
     id: '既製1',
     name: 'テストのデッキ',
-    cards: Object.keys(pool).flatMap((key) => Array.from({ length: 4 }, () => key)),
+    cards: Object.keys(pool).slice(0, 15).flatMap((key) => Array.from({ length: 4 }, () => key)),
   },
 ]
 

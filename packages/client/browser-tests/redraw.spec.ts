@@ -80,6 +80,31 @@ test.fail('ロビーでボタンを押している最中に、ほかの人の操
   await expect(tab).toHaveAttribute('aria-pressed', 'true')
 })
 
+test('カードの一覧を下へスクロールし続けている間に続きが描き足されても、スクロールが止まらない', async ({ browser }) => {
+  const a = await join(browser, SCENARIO_SERVER)
+  await openDeckEditor(a)
+  const list = a.locator('.deckbuild .pool')
+  const items = list.locator('.pool__item')
+  await expect(items).toHaveCount(24)
+  // 組み始めると確認を送るので、その返事の描き直しが済んでから始める。
+  await waitForMessage(a, '"kind":"デッキを確かめた"')
+  const box = (await list.boundingBox())!
+
+  // 途中で間の空かない 1 つのスクロール操作にする。`mouse.wheel` は 1 回ずつが別の操作になり、描き足しの後も
+  // 次の回から動くので、スクロールが止まる不具合を再現できない。
+  const input = await a.context().newCDPSession(a)
+  await input.send('Input.synthesizeScrollGesture', {
+    x: box.x + box.width / 2,
+    y: box.y + box.height / 2,
+    yDistance: -20000,
+    speed: 4000,
+    gestureSourceType: 'mouse',
+  })
+
+  await expect(items).toHaveCount(150)
+  await expect.poll(() => list.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop)).toBeLessThan(2)
+})
+
 test('日本語入力の変換中に、ほかの人の操作で描き直されても、変換が切れない', async ({ browser }) => {
   const a = await join(browser, SCENARIO_SERVER)
   const b = await join(browser, SCENARIO_SERVER)
