@@ -242,6 +242,7 @@ for (const [name, open, field] of [
     '.deckbuild--list input[type="search"]',
   ],
   ['共有する名前', openShareDialog, '.share__name'],
+  ['共有する解説', openShareDialog, '.share__description'],
 ] as const) {
   test(`${name}を日本語入力で変換している時に、ほかの人の操作で描き直されても、変換が切れない`, async ({ browser }) => {
     const a = await join(browser, SCENARIO_SERVER)
@@ -275,3 +276,27 @@ for (const [name, open, field] of [
     ).toEqual({ connected: true, events: ['compositionstart', 'compositionend'] })
   })
 }
+
+test('確認の問いの文をマウスで押した後でも Escape でやめられ、枠にフォーカスの枠線は表示されない', async ({ browser }) => {
+  const a = await join(browser, SCENARIO_SERVER)
+  await a.getByRole('button', { name: 'デッキ一覧' }).click()
+  await a.getByRole('button', { name: /を削除する/ }).click()
+  const box = a.getByRole('alertdialog')
+  await expect(box.getByRole('button').first()).toBeFocused()
+  const outlineOf = () =>
+    box.evaluate((node) => {
+      const style = getComputedStyle(node)
+      return { focusVisible: node.matches(':focus-visible'), outline: style.outlineStyle, border: style.borderColor, shadow: style.boxShadow }
+    })
+  const before = await outlineOf()
+
+  await a.locator('.confirm__message').click()
+
+  await expect(box).toBeFocused()
+  expect(await outlineOf()).toEqual(before)
+  expect(before.outline).toBe('none')
+
+  await a.keyboard.press('Escape')
+
+  await expect(box).toHaveCount(0)
+})

@@ -24,7 +24,8 @@ export interface ConfirmDialogProps {
  *
  * 画面の上に重ね、答えるまで下を押せなくする。尋ねている間に描き直されても、呼ぶ側が状態として
  * 持っているので消えない（`deck-builder.ts` の `BuilderConfirm`）。表示した時にやめる側へフォーカスを移す——
- * 戻せないことを尋ねているので、Enter を押しただけで進まないようにする。Escape でもやめられる。
+ * 戻せないことを尋ねているので、Enter を押しただけで進まないようにする。Escape でもやめられる。枠もフォーカスを
+ * 受け取れるようにして、問いの文などボタン以外の所を押した後でも Escape が届くようにする。
  */
 export function ConfirmDialog({ view, onConfirm, onCancel }: ConfirmDialogProps) {
   const cancel = useRef<HTMLButtonElement>(null)
@@ -45,7 +46,7 @@ export function ConfirmDialog({ view, onConfirm, onCancel }: ConfirmDialogProps)
         if (event.target === event.currentTarget) onCancel()
       }}
     >
-      <div class="confirm__box" role="alertdialog" aria-modal="true" aria-describedby="confirm-message">
+      <div class="confirm__box" role="alertdialog" aria-modal="true" aria-describedby="confirm-message" tabIndex={-1}>
         <p class="confirm__message" id="confirm-message">
           {view.message}
         </p>

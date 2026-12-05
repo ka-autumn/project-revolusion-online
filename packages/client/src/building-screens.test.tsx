@@ -2,9 +2,11 @@
 import type { ToClient, WireOwnedDeck, WirePoolCard, WireShare } from '@revolution/engine'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { ConfirmDialog, ShareDialog } from './building-dialogs.js'
 import { DeckList } from './deck-list.js'
-import type { DeckListHandlers, DeckListView } from './deck-list.js'
+import type { DeckListView } from './deck-list.js'
 import { mount } from './index.js'
+import { MyShareList, RecipeList, RecipeScreen } from './recipe-screens.js'
 import { BUILD_FAILED, removeScreen, showScreen } from './screen-root.js'
 import { unitFace } from './test-support.js'
 
@@ -189,6 +191,35 @@ describe('デッキの一覧の部品', () => {
   })
 })
 
+describe('スマートフォンの幅のデッキの一覧の部品', () => {
+  beforeEach(() => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(max-width: 768px)',
+      media: query,
+      addEventListener() {},
+      removeEventListener() {},
+    }))
+    start()
+    press('使用するデッキを変更する')
+    press('デッキ一覧')
+  })
+
+  it('「絞り込み」を押した後と、その後の描き直しの後も、フォーカスは同じボタンにある', () => {
+    const toggle = find<HTMLButtonElement>('.phone-filter-toggle')
+
+    toggle.focus()
+    toggle.click()
+
+    expect(find('.deckbuild--list input[type="search"]')).not.toBeNull()
+    expect(document.activeElement).toBe(toggle)
+
+    redraw()
+
+    expect(document.activeElement).toBe(toggle)
+    expect(find('.phone-filter-toggle')).toBe(toggle)
+  })
+})
+
 describe('自分の共有の部品', () => {
   beforeEach(() => {
     start()
@@ -305,6 +336,23 @@ describe('確認と共有のダイアログの部品', () => {
     expect(document.activeElement).toBe(danger)
   })
 
+  it('確認の問いの文を押した後でも、Escape でやめられる', async () => {
+    start()
+    press('デッキ一覧')
+    press('「赤のデッキ」を削除する')
+    await Promise.resolve()
+    const box = find('.confirm__box')
+    expect(box.getAttribute('tabindex')).toBe('-1')
+    // テスト環境は、押した所に応じたフォーカスの移動をしないので、ブラウザが移す先（枠）へ移す。
+    // 本物のブラウザでの移動は `redraw.spec.ts` で確認する。
+    box.focus()
+
+    find('.confirm__message').click()
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+
+    expect(find('.confirm')).toBeNull()
+  })
+
   it.each([
     ['名前', '.share__name'],
     ['解説', '.share__description'],
@@ -341,12 +389,21 @@ describe('確認と共有のダイアログの部品', () => {
   })
 })
 
-describe('デッキの一覧の部品が投げた時（ADR-0078）', () => {
-  it('白い画面にせず、断りの 1 行を表示する', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => undefined)
-    const handlers = new Proxy({}, { get: () => () => {} }) as DeckListHandlers
+describe('部品が描画の中で投げた時（ADR-0078）', () => {
+  const handlers = new Proxy({}, { get: () => () => {} }) as never
+  const missing = undefined as never
 
-    showScreen(root, { kind: 'かたまり', component: <DeckList view={{} as DeckListView} handlers={handlers} makerCatalog={{}} />, build: () => {} })
+  it.each([
+    ['デッキの一覧', <DeckList view={{} as DeckListView} handlers={handlers} makerCatalog={{}} />],
+    ['自分の共有', <MyShareList rows={missing} linkOf={missing} handlers={handlers} />],
+    ['レシピの一覧', <RecipeList rows={missing} order="新着" handlers={handlers} />],
+    ['レシピ', <RecipeScreen cards={missing} shares={missing} copying={false} handlers={handlers} />],
+    ['確認のダイアログ', <ConfirmDialog view={missing} onConfirm={() => {}} onCancel={() => {}} />],
+    ['共有のダイアログ', <ShareDialog state={missing} restrictions={[]} link={undefined} handlers={handlers} />],
+  ])('%sは、白い画面にせず、断りの 1 行を表示する', async (_, component) => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+
+    showScreen(root, { kind: 'かたまり', component, build: () => {} })
     await Promise.resolve()
 
     expect(root.textContent).toBe(BUILD_FAILED)
