@@ -106,6 +106,25 @@ test('カードの一覧を下へスクロールし続けている間に続き�
   await expect.poll(() => list.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop)).toBeLessThan(2)
 })
 
+test('デッキ構築のカード表示で枚数を変更して描き直しても、カーソルを合わせたカードの詳細が表示され続ける', async ({ browser }) => {
+  const a = await join(browser, SCENARIO_SERVER)
+  await openDeckEditor(a)
+  await waitForMessage(a, '"kind":"デッキを確かめた"')
+  const item = a.locator('.pool__item').nth(1)
+  const name = await item.locator('.card__title').innerText()
+  const detail = a.locator('.panel--detail .detail')
+  const count = item.locator('.counter__count')
+  const before = await count.innerText()
+  await item.locator('.card').hover()
+  await expect(detail).toContainText(name)
+
+  // 抜く方を押す。デッキが 4 枚ずつなら、増やす方は押せないことがある。
+  await item.locator('.counter button').first().click()
+
+  await expect(count).not.toHaveText(before)
+  await expect(detail).toContainText(name)
+})
+
 test('日本語入力の変換中に、ほかの人の操作で描き直されても、変換が切れない', async ({ browser }) => {
   const a = await join(browser, SCENARIO_SERVER)
   const b = await join(browser, SCENARIO_SERVER)

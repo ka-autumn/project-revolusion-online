@@ -171,6 +171,42 @@ describe('デッキ構築の部品', () => {
     expect(document.activeElement).toBe(plus)
   })
 
+  // ADR-0028。happy-dom は `:hover` を扱えないので、カーソルがある要素は `matches` を差し替えて表す。
+  // 本物のカーソルでの確認は `browser-tests/redraw.spec.ts` にある。
+  const detailName = (): string => root.querySelector('.panel--detail .detail')!.textContent!
+
+  it('カード表示で、カーソルがカードの枠にある間は、枚数を増やして描き直しても詳細の仮の表示が続く', async () => {
+    const draw = mountEditor()
+    draw(viewOf())
+    const item = itemOf('見本1')
+    item.dispatchEvent(new MouseEvent('mouseenter'))
+    await vi.waitFor(() => expect(detailName()).toContain('見本1'))
+    const matches = item.matches.bind(item)
+    vi.spyOn(item, 'matches').mockImplementation((selector) => selector === ':hover' || matches(selector))
+
+    draw(viewOf({}, withCard(emptyDraft, '見本-1')))
+    await Promise.resolve()
+
+    expect(detailName()).toContain('見本1')
+  })
+
+  it('カード表示で、面にフォーカスした後に同じカードの「＋」へ移って描き直しても、詳細の仮の表示が続き、外へ移ると消える', async () => {
+    const draw = mountEditor()
+    draw(viewOf())
+    const item = itemOf('見本1')
+    item.querySelector<HTMLElement>('.card')!.focus()
+    await vi.waitFor(() => expect(detailName()).toContain('見本1'))
+    item.querySelector<HTMLElement>('.counter button:last-of-type')!.focus()
+
+    draw(viewOf({}, withCard(emptyDraft, '見本-1')))
+    await Promise.resolve()
+    expect(detailName()).toContain('見本1')
+
+    root.querySelector<HTMLElement>('.viewswitch button')!.focus()
+    draw(viewOf())
+    await vi.waitFor(() => expect(detailName()).not.toContain('見本1'))
+  })
+
   // ADR-0034。要素が描き直しをまたいで残るので、操作できなくした指定は、閉じた後に外す必要がある。
   it('スマートフォンのシートを閉じて描き直すと、残っている要素は操作できる状態に戻る', () => {
     const draw = mountEditor()

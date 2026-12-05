@@ -67,9 +67,13 @@ interface CardEntryProps {
 /** カード表示（面を並べる）の 1 枚。 */
 function PoolCardItem({ row, pinned, handlers, onPreview, phone, makerCatalog }: CardEntryProps & { readonly makerCatalog: MakerCatalog }) {
   const tap = (): void => tapCard(row.key, 'プール', handlers, phone)
+  // カーソルとフォーカスが残っているかは、＋・− も含むこの枠で判定する。面で判定すると、＋・− を押した描き直しで
+  // 詳細の仮の表示が消える。
+  const item = useRef<HTMLDivElement>(null)
+  const preview = (): void => onPreview(row.key, item.current!)
 
   return (
-    <div class={`pool__item${row.count > 0 ? ' pool__item--入っている' : ''}`}>
+    <div ref={item} class={`pool__item${row.count > 0 ? ' pool__item--入っている' : ''}`} onMouseEnter={preview}>
       <PoolCard
         face={row.face}
         pinned={pinned}
@@ -80,8 +84,7 @@ function PoolCardItem({ row, pinned, handlers, onPreview, phone, makerCatalog }:
           role: 'button',
           ...detailOpenerOf('プール', row.key, pinned, phone),
           'aria-label': `${row.face.name}（押すと${phone === undefined ? '詳細に出したままにする' : '詳細を開く'}）`,
-          onMouseEnter: (event) => onPreview(row.key, event.currentTarget),
-          onFocus: (event) => onPreview(row.key, event.currentTarget),
+          onFocus: preview,
           onClick: tap,
           onKeyDown: (event) => {
             if (event.key !== 'Enter' && event.key !== ' ') return
