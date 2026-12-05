@@ -207,6 +207,26 @@ describe('デッキ構築の部品', () => {
     await vi.waitFor(() => expect(detailName()).not.toContain('見本1'))
   })
 
+  it.each([
+    ['カード一覧', '.pool .cardrow'],
+    ['デッキの列', '.decklist .cardrow'],
+  ])('%sの 1 行表示で、名前を押してから外し、同じ行の枚数のボタンを押して描き直しても、詳細の仮の表示が続く', async (_, selector) => {
+    const draw = mountEditor()
+    const rows = { poolView: '一覧' } as const
+    draw(viewOf(rows))
+    const line = [...root.querySelectorAll<HTMLElement>(selector)].find((each) => each.querySelector('.cardrow__name')!.textContent === '見本0')!
+    // 名前を押すとフォーカスが当たってピン留めされ、もう一度押すと外れる。
+    line.querySelector<HTMLElement>('.cardrow__name')!.focus()
+    draw(viewOf({ ...rows, pinned: '見本-0' }))
+    draw(viewOf(rows))
+    line.querySelector<HTMLElement>('.counter button:last-of-type')!.focus()
+
+    draw(viewOf(rows, withCard(emptyDraft, '見本-0')))
+    await Promise.resolve()
+
+    expect(detailName()).toContain('見本0')
+  })
+
   // ADR-0034。要素が描き直しをまたいで残るので、操作できなくした指定は、閉じた後に外す必要がある。
   it('スマートフォンのシートを閉じて描き直すと、残っている要素は操作できる状態に戻る', () => {
     const draw = mountEditor()

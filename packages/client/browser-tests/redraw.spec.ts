@@ -125,6 +125,25 @@ test('デッキ構築のカード表示で枚数を変更して描き直して�
   await expect(detail).toContainText(name)
 })
 
+test('1 行表示で名前を 2 回押してピン留めを外した後に枚数を変更しても、詳細が表示され続ける', async ({ browser }) => {
+  const a = await join(browser, SCENARIO_SERVER)
+  await openDeckEditor(a)
+  await waitForMessage(a, '"kind":"デッキを確かめた"')
+  const row = a.locator('.decklist .cardrow').first()
+  const name = row.locator('.cardrow__name')
+  const text = await name.innerText()
+  const detail = a.locator('.panel--detail .detail')
+  await name.click()
+  await expect(name).toHaveAttribute('aria-pressed', 'true')
+  await name.click()
+  await expect(name).toHaveAttribute('aria-pressed', 'false')
+
+  await row.locator('.counter button').first().click()
+
+  await expect(row.locator('.counter__count')).toHaveText('×3')
+  await expect(detail).toContainText(text)
+})
+
 test('日本語入力の変換中に、ほかの人の操作で描き直されても、変換が切れない', async ({ browser }) => {
   const a = await join(browser, SCENARIO_SERVER)
   const b = await join(browser, SCENARIO_SERVER)

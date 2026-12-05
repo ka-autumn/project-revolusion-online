@@ -107,9 +107,12 @@ function PoolCardItem({ row, pinned, handlers, onPreview, phone, makerCatalog }:
 export function CardRow({ row, pinned, handlers, onPreview, phone, withStats }: CardEntryProps & { readonly withStats: boolean }) {
   const face = row.face
   const place: CardPlace = withStats ? 'プール' : 'デッキ'
+  // カーソルとフォーカスが残っているかは行で判定する（カード表示の枠と同じ）。
+  const line = useRef<HTMLDivElement>(null)
+  const preview = (): void => onPreview(row.key, line.current!)
 
   return (
-    <div class={`cardrow card--色-${primaryColorOf(face.colors)}${pinned ? ' cardrow--詳細中' : ''}`} onMouseEnter={(event) => onPreview(row.key, event.currentTarget)}>
+    <div ref={line} class={`cardrow card--色-${primaryColorOf(face.colors)}${pinned ? ' cardrow--詳細中' : ''}`} onMouseEnter={preview}>
       <LevelBadge colors={face.colors} level={face.level} spoken />
       <span class="card__kind">{face.type}</span>
       <Star count={face.stars} reverse={false} />
@@ -119,7 +122,7 @@ export function CardRow({ row, pinned, handlers, onPreview, phone, withStats }: 
         class="cardrow__name"
         {...detailOpenerOf(place, row.key, pinned, phone)}
         onClick={() => tapCard(row.key, place, handlers, phone)}
-        onFocus={(event) => onPreview(row.key, event.currentTarget)}
+        onFocus={preview}
       >
         {face.name}
       </button>
