@@ -796,7 +796,8 @@ function buildingDialogsOf(session: Session, link: Link, building: DeckBuilding)
 
 /**
  * `draw` が組み立てるかたまりの前に置く部品（`screen-root.tsx`、ADR-0078）。デッキ構築の画面、その上に重ねる
- * ダイアログの順に並べる。ダイアログがロビーより前に来る順番は、この並びで保つ。
+ * ダイアログの順に並べる。ダイアログがロビーより前に来る順番は、この並びで保つ。部品へ渡す値の組み立てで
+ * 投げたものは、根の部品ではなく、呼ぶ側の `redraw` の `catch` が受け止める。
  */
 function buildingViewOf(session: Session, link: Link, building: DeckBuilding, phone: PhoneControl | undefined): ComponentChild {
   const editor = deckEditorPropsOf(session, link, building, phone)
