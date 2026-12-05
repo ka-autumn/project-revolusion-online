@@ -1,5 +1,7 @@
 import type { RecipeKey, RecipeListOrder, ShareId, ShareKey, ShareVisibility } from '@revolution/engine'
 
+import { useLayoutEffect, useRef } from 'preact/hooks'
+
 import { Chip } from './filter-chips.js'
 import type { MyShareRow, RecipeCardRow, RecipeSummaryRow, ShareRow } from './recipe.js'
 import { valueAttribute } from './rules-picker.js'
@@ -45,8 +47,43 @@ function ScreenHead({ title, onClose }: { readonly title: string; readonly onClo
   )
 }
 
+/** 自分の共有 1 つの、公開の段階を選ぶところ（ADR-0022）。 */
+function VisibilitySelect({ row, refusalCount, onVisibility }: {
+  readonly row: MyShareRow
+  readonly refusalCount: number
+  readonly onVisibility: MyShareHandlers['onVisibility']
+}) {
+  const select = useRef<HTMLSelectElement>(null)
+  // 選んだ値は、サーバの返事が届くまで DOM に残す。描き直しのたびに値を入れ直すと、返事の前の描き直しで
+  // 元の値に戻るので、`select` の `value` ではなく、`option` の `selected` で渡す。断られた時は共有が
+  // 届き直さず、`selected` も変化しないので、断られた回数が変化した時だけサーバの値を入れ直す。
+  useLayoutEffect(() => {
+    select.current!.value = row.visibility
+  }, [refusalCount])
+
+  return (
+    <select
+      ref={select}
+      class="share__visibility-select"
+      aria-label={`「${row.name}」の公開の段階`}
+      onChange={(event) => {
+        const chosen = SHARE_VISIBILITIES.find((each) => each === event.currentTarget.value)
+        if (chosen !== undefined) onVisibility(row.id, chosen)
+      }}
+    >
+      {SHARE_VISIBILITIES.map((option) => (
+        <option key={option} ref={valueAttribute(option)} selected={option === row.visibility}>
+          {option}
+        </option>
+      ))}
+    </select>
+  )
+}
+
 export interface MyShareListProps {
   readonly rows: readonly MyShareRow[]
+  /** 断られた回数（`Builder.refusalCount`）。 */
+  readonly refusalCount: number
   readonly linkOf: (key: ShareKey) => string
   readonly handlers: MyShareHandlers
 }
@@ -57,7 +94,7 @@ export interface MyShareListProps {
  * 取り消したものも並べる——取り消した本人には、取り消したことが表示されたままでよい
  * （`Session.myShares`）。
  */
-export function MyShareList({ rows, linkOf, handlers }: MyShareListProps) {
+export function MyShareList({ rows, refusalCount, linkOf, handlers }: MyShareListProps) {
   return (
     <section class="decks">
       <ScreenHead title="自分の共有" onClose={handlers.onClose} />
@@ -73,24 +110,7 @@ export function MyShareList({ rows, linkOf, handlers }: MyShareListProps) {
                 <button class="choice__button" onClick={() => handlers.onCopyLink(linkOf(row.key))}>
                   リンクをコピーする
                 </button>
-                {/*
-                  選んだ値は、サーバの返事が届くまで DOM に残す。描き直しのたびに値を入れ直すと、返事の前の描き直しで
-                  元の値に戻るので、`select` の `value` ではなく、`option` の `selected` で渡す。
-                */}
-                <select
-                  class="share__visibility-select"
-                  aria-label={`「${row.name}」の公開の段階`}
-                  onChange={(event) => {
-                    const chosen = SHARE_VISIBILITIES.find((each) => each === event.currentTarget.value)
-                    if (chosen !== undefined) handlers.onVisibility(row.id, chosen)
-                  }}
-                >
-                  {SHARE_VISIBILITIES.map((option) => (
-                    <option key={option} ref={valueAttribute(option)} selected={option === row.visibility}>
-                      {option}
-                    </option>
-                  ))}
-                </select>
+                <VisibilitySelect row={row} refusalCount={refusalCount} onVisibility={handlers.onVisibility} />
                 <button class="choice__button" onClick={() => handlers.onRevoke(row.id, row.name)}>
                   取り消す
                 </button>

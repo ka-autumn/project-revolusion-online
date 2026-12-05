@@ -242,6 +242,27 @@ describe('自分の共有の部品', () => {
     expect(document.activeElement).toBe(select)
   })
 
+  it('断られた後の描き直しでは、サーバの値に戻り、要素とフォーカスは残る。同じ理由で続けて断られても戻る', () => {
+    const select = find<HTMLSelectElement>('.share__visibility-select')
+    const choose = (): void => {
+      select.focus()
+      select.value = '一覧に載せる'
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    }
+
+    for (const _ of [1, 2]) {
+      choose()
+      expect(select.value).toBe('一覧に載せる')
+
+      socket.receive({ kind: '行えなかった', reason: 'その共有はありません' })
+
+      expect(find('.share__visibility-select')).toBe(select)
+      expect(select.value).toBe('リンクを知っている人だけ')
+      expect(document.activeElement).toBe(select)
+    }
+    expect(find('.refusal')).toBeNull()
+  })
+
   it('返事で段階が変化したら、その値を表示する', () => {
     const select = find<HTMLSelectElement>('.share__visibility-select')
 
@@ -395,7 +416,7 @@ describe('部品が描画の中で投げた時（ADR-0078）', () => {
 
   it.each([
     ['デッキの一覧', <DeckList view={{} as DeckListView} handlers={handlers} makerCatalog={{}} />],
-    ['自分の共有', <MyShareList rows={missing} linkOf={missing} handlers={handlers} />],
+    ['自分の共有', <MyShareList rows={missing} refusalCount={0} linkOf={missing} handlers={handlers} />],
     ['レシピの一覧', <RecipeList rows={missing} order="新着" handlers={handlers} />],
     ['レシピ', <RecipeScreen cards={missing} shares={missing} copying={false} handlers={handlers} />],
     ['確認のダイアログ', <ConfirmDialog view={missing} onConfirm={() => {}} onCancel={() => {}} />],

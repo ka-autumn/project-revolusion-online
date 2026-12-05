@@ -155,6 +155,8 @@ export interface Builder {
   readonly checking: number
   /** 直前に断られた理由。`Session.refusal` はロビーが届くたびに消えるので、組むところで別に持つ。 */
   readonly refusal: string | undefined
+  /** 断られた（`行えなかった`）回数。断りの理由が前と同じでも、新しく断られたことを部品が見分けられるようにする。 */
+  readonly refusalCount: number
   /** 尋ねていること。尋ねていなければ `undefined`。 */
   readonly confirming: BuilderConfirm | undefined
   /**
@@ -240,6 +242,7 @@ export function closedBuilder(draft: DeckDraft | undefined = undefined): Builder
     waiting: { kind: '無し' },
     checking: 0,
     refusal: undefined,
+    refusalCount: 0,
     confirming: undefined,
     filter: emptyFilter(),
     filterOpen: false,
@@ -431,7 +434,8 @@ export function applyToBuilder(builder: Builder, message: ToClient, inLobby = tr
         builder.sharing?.kind === '打ち込み中' && builder.sharing.sending
           ? { ...builder.sharing, sending: false, refusal: message.reason }
           : builder.sharing
-      return { ...builder, waiting: { kind: '無し' }, checking: 0, refusal: message.reason, sharing }
+      const refusalCount = builder.refusalCount + 1
+      return { ...builder, waiting: { kind: '無し' }, checking: 0, refusal: message.reason, refusalCount, sharing }
     }
     default:
       return builder

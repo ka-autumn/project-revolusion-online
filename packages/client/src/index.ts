@@ -728,6 +728,7 @@ function buildingListViewOf(session: Session, link: Link, building: DeckBuilding
     case '自分の共有':
       return h(MyShareList, {
         rows: myShareRows(session.myShares ?? []),
+        refusalCount: builder.refusalCount,
         linkOf: (key) => shareLinkOf(location.origin, key),
         handlers: building.myShares,
       })
