@@ -110,7 +110,7 @@ describe('カードの面の部品', () => {
   })
 
   // #409。
-  it('読み込み済みのブロックのロゴは、読み込みを待たずに背景が当たる', () => {
+  it('読み込み済みのブロックのロゴは、読み込みを待たずに背景が当たる', async () => {
     const images: HTMLImageElement[] = []
     const create = document.createElement.bind(document)
     vi.spyOn(document, 'createElement').mockImplementation((tag: string, options?: ElementCreationOptions) => {
@@ -127,7 +127,7 @@ describe('カードの面の部品', () => {
     const image = images.find((each) => each.src.includes('/maker-logos/AA'))!
     Object.defineProperties(image, { naturalWidth: { value: 40 }, naturalHeight: { value: 20 } })
     image.dispatchEvent(new Event('load'))
-    expect(first.classList.contains('block-logo--image')).toBe(true)
+    await vi.waitFor(() => expect(first.classList.contains('block-logo--image')).toBe(true))
 
     const again = logoOf()
     expect(again.textContent).toBe('')

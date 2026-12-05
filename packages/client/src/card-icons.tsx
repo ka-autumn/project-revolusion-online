@@ -36,7 +36,12 @@ export function starElement(count: number, reverse: boolean): HTMLElement | unde
  * ムーブアイコン。動ける向きだけ白く、ほかは暗くする（総合ルール 第2部 第11章）。継続効果が移動方向を置き換えて
  * 失った向き（`lost`、ADR-0071）は、薄い赤の破線で縁取った矢印で残す。
  */
-function MoveIcon({ directions, lost = [] }: { readonly directions: readonly MoveDirection[]; readonly lost?: readonly MoveDirection[] | undefined }) {
+export function MoveIcon({ directions, lost = [], decorativeClass }: {
+  readonly directions: readonly MoveDirection[]
+  readonly lost?: readonly MoveDirection[] | undefined
+  /** 形を見せるだけの所（絞り込みの選択肢）で付ける class。付ければ、読み上げの名前を持たない。 */
+  readonly decorativeClass?: string
+}) {
   const arrow = (direction: MoveDirection, d: string) => (
     <path
       d={d}
@@ -49,10 +54,11 @@ function MoveIcon({ directions, lost = [] }: { readonly directions: readonly Mov
 
   return (
     <svg
-      class="move-icon"
+      class={decorativeClass === undefined ? 'move-icon' : `move-icon ${decorativeClass}`}
       viewBox="0 0 20 20"
-      role="img"
-      aria-label={`ムーブアイコン：${directions.join('・')}${lost.length > 0 ? `（失った向き：${lost.join('・')}）` : ''}`}
+      {...(decorativeClass === undefined
+        ? { role: 'img', 'aria-label': `ムーブアイコン：${directions.join('・')}${lost.length > 0 ? `（失った向き：${lost.join('・')}）` : ''}` }
+        : {})}
     >
       <path d="M10 0.6 19.4 10 10 19.4 0.6 10Z" fill="#2a2a2a" stroke="#fff" stroke-width="0.8" />
       {arrow('上', 'M10 2.6 12.4 6H7.6Z')}

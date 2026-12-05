@@ -42,7 +42,8 @@ test('一覧を途中までスクロールしている時に、ほかの人が�
 test('ボタンを押している最中に、ほかの人の操作で描き直されても、離すと押した操作が効く', async ({ browser }) => {
   const a = await join(browser, SCENARIO_SERVER)
   const b = await join(browser, SCENARIO_SERVER)
-  // 押下を待つ手当てがあるのはデッキ構築なので、そこで確認する。
+  // デッキ構築は要素が描き直しをまたいで残るので、押している最中に描き直しても押下は失われない。それを確認する。
+  // 描き直しを押下の後まで待つ処理（`pointerHeld`）が無くても通るので、その処理を守るテストではない。
   await openDeckEditor(a)
   const row = a.locator('.decklist .cardrow').first()
   const count = row.locator('.counter__count')
@@ -78,6 +79,69 @@ test.fail('ロビーでボタンを押している最中に、ほかの人の操
   await a.mouse.up()
 
   await expect(tab).toHaveAttribute('aria-pressed', 'true')
+})
+
+test('カードの一覧を下へスクロールし続けている間に続きが描き足されても、スクロールが止まらない', async ({ browser }) => {
+  const a = await join(browser, SCENARIO_SERVER)
+  await openDeckEditor(a)
+  const list = a.locator('.deckbuild .pool')
+  const items = list.locator('.pool__item')
+  await expect(items).toHaveCount(24)
+  // 組み始めると確認を送るので、その返事の描き直しが済んでから始める。
+  await waitForMessage(a, '"kind":"デッキを確かめた"')
+  const box = (await list.boundingBox())!
+
+  // 途中で間の空かない 1 つのスクロール操作にする。`mouse.wheel` は 1 回ずつが別の操作になり、描き足しの後も
+  // 次の回から動くので、スクロールが止まる不具合を再現できない。
+  const input = await a.context().newCDPSession(a)
+  await input.send('Input.synthesizeScrollGesture', {
+    x: box.x + box.width / 2,
+    y: box.y + box.height / 2,
+    yDistance: -20000,
+    speed: 4000,
+    gestureSourceType: 'mouse',
+  })
+
+  await expect(items).toHaveCount(150)
+  await expect.poll(() => list.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop)).toBeLessThan(2)
+})
+
+test('デッキ構築のカード表示で枚数を変更して描き直しても、カーソルを合わせたカードの詳細が表示され続ける', async ({ browser }) => {
+  const a = await join(browser, SCENARIO_SERVER)
+  await openDeckEditor(a)
+  await waitForMessage(a, '"kind":"デッキを確かめた"')
+  const item = a.locator('.pool__item').nth(1)
+  const name = await item.locator('.card__title').innerText()
+  const detail = a.locator('.panel--detail .detail')
+  const count = item.locator('.counter__count')
+  const before = await count.innerText()
+  await item.locator('.card').hover()
+  await expect(detail).toContainText(name)
+
+  // 抜く方を押す。デッキが 4 枚ずつなら、増やす方は押せないことがある。
+  await item.locator('.counter button').first().click()
+
+  await expect(count).not.toHaveText(before)
+  await expect(detail).toContainText(name)
+})
+
+test('1 行表示で名前を 2 回押してピン留めを外した後に枚数を変更しても、詳細が表示され続ける', async ({ browser }) => {
+  const a = await join(browser, SCENARIO_SERVER)
+  await openDeckEditor(a)
+  await waitForMessage(a, '"kind":"デッキを確かめた"')
+  const row = a.locator('.decklist .cardrow').first()
+  const name = row.locator('.cardrow__name')
+  const text = await name.innerText()
+  const detail = a.locator('.panel--detail .detail')
+  await name.click()
+  await expect(name).toHaveAttribute('aria-pressed', 'true')
+  await name.click()
+  await expect(name).toHaveAttribute('aria-pressed', 'false')
+
+  await row.locator('.counter button').first().click()
+
+  await expect(row.locator('.counter__count')).toHaveText('×3')
+  await expect(detail).toContainText(text)
 })
 
 test('日本語入力の変換中に、ほかの人の操作で描き直されても、変換が切れない', async ({ browser }) => {

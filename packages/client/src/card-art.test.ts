@@ -84,7 +84,7 @@ async function fakeScreen(canLoadImage = (_url: string) => true) {
     drawFace: (url: string): FakeFace => {
       const face = new FakeFace()
       faces.push(face)
-      artwork.applyCardArtwork(face as unknown as HTMLElement, artworkFace(url), false)
+      artwork.applyCardArtwork(face as unknown as HTMLElement, artworkFace(url))
       return face
     },
     encodePng,

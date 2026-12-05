@@ -87,6 +87,28 @@ describe('組み立てられなかった時（ADR-0078）', () => {
   })
 })
 
+describe('かたまりの前に置く部品が投げた時（ADR-0078）', () => {
+  const failure = new Error('描画に失敗した')
+  function Broken(): never {
+    throw failure
+  }
+
+  it('マイクロタスク 1 つの後に断りの 1 行を表示し、次に渡した画面は表示する', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const root = board()
+
+    showScreen(root, { kind: 'かたまり', component: <Broken />, build: () => {} })
+    await Promise.resolve()
+
+    expect(root.textContent).toBe(BUILD_FAILED)
+    expect(error).toHaveBeenCalledWith('画面を組み立てられませんでした:', failure)
+
+    showScreen(root, { kind: 'かたまり', component: <p>直った部品</p>, build: (chunk) => chunk.replaceChildren(paragraph('直ったかたまり')) })
+
+    expect(root.textContent).toBe('直った部品直ったかたまり')
+  })
+})
+
 describe('1 行だけの画面', () => {
   it('かたまりを、同じ根の 1 行に替える', () => {
     const root = board()

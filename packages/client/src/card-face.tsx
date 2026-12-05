@@ -1,5 +1,6 @@
 import type { Color, MakerCatalog, PlanKeyword, WireCardFace } from '@revolution/engine'
-import { useLayoutEffect, useRef } from 'preact/hooks'
+import type { HTMLAttributes } from 'preact'
+import { useLayoutEffect, useRef, useState } from 'preact/hooks'
 
 import blackLevelIcon from './assets/level-icons/黒.svg'
 import blueLevelIcon from './assets/level-icons/青.svg'
@@ -17,8 +18,8 @@ import type { CardView, FaceFields, ModifiedData } from './view-model.js'
 /*
  * カードの面の部品（ADR-0027・ADR-0028・ADR-0078）。盤面とデッキ構築で共有する。
  *
- * 描いた後の面は、Preact に描き直させない前提である。絵の当て方（`applyCardArtwork`）は面の中の
- * 要素を並べ替え、読み込んだロゴは中の文字を消すので、同じ面へ差分を当てると食い違う。
+ * 描いた面は残して、差分を当てて描き直せる。面の中の並びは部品が直に描き、絵の当て方
+ * （`applyCardArtwork`）は要素に CSS 変数を設定するだけで、並びを変更しない。
  */
 
 /** レベルアイコンの SVG。色ごとに形が違う（開発者が用意した原本をそのまま使う）。 */
@@ -83,45 +84,66 @@ function Stat({ kind, label, base, modified, direction }: {
 const loadedBlockLogos = new Map<string, HTMLImageElement>()
 const BLOCK_LOGO_LIMIT = 128
 
-function showBlockLogo(logo: HTMLElement, image: HTMLImageElement): void {
-  logo.textContent = ''
-  logo.classList.add('block-logo--image')
-  logo.style.width = `${2.2 * image.naturalWidth / image.naturalHeight}em`
-  logo.style.backgroundImage = 'url(' + JSON.stringify(image.src) + ')'
+function rememberBlockLogo(url: string, image: HTMLImageElement): void {
+  loadedBlockLogos.set(url, image)
+  if (loadedBlockLogos.size > BLOCK_LOGO_LIMIT) loadedBlockLogos.delete(loadedBlockLogos.keys().next().value!)
 }
 
-function applyBlockLogo(logo: HTMLElement, url: string): void {
-  const loaded = loadedBlockLogos.get(url)
-  if (loaded !== undefined) {
-    showBlockLogo(logo, loaded)
-    return
-  }
-
+/** ロゴの画像を読み込んで、読み込めたら `onLoad` を呼ぶ。戻り値を呼ぶと、`onLoad` を呼ばなくする。 */
+function loadBlockLogo(url: string, onLoad: (image: HTMLImageElement) => void): () => void {
+  let wanted = true
   const image = document.createElement('img')
   image.addEventListener('load', () => {
     if (image.naturalWidth === 0 || image.naturalHeight === 0) return
-    loadedBlockLogos.set(url, image)
-    if (loadedBlockLogos.size > BLOCK_LOGO_LIMIT) loadedBlockLogos.delete(loadedBlockLogos.keys().next().value!)
-    showBlockLogo(logo, image)
+    // 待っていた要素が無くなっていても、画像は次に描くロゴのために覚える。
+    rememberBlockLogo(url, image)
+    if (wanted) onLoad(image)
   }, { once: true })
   image.src = url
+
+  return () => {
+    wanted = false
+  }
+}
+
+/**
+ * `url` の読み込み済みの画像。読み込めるまでは `undefined`。
+ *
+ * 一度表示した画像は部品が持ち続ける。覚える件数の上限を超えて忘れても、表示中のロゴは文字に戻らない。
+ */
+function useBlockLogo(url: string | undefined): HTMLImageElement | undefined {
+  const shown = useRef<{ readonly url: string; readonly image: HTMLImageElement } | undefined>(undefined)
+  const [, setLoadedUrl] = useState<string>()
+  const remembered = url === undefined ? undefined : loadedBlockLogos.get(url)
+  if (url !== undefined && remembered !== undefined) shown.current = { url, image: remembered }
+  // `useEffect` は描画の後へ遅れるので使わない。要素を組み立てた時点で読み込み始める。
+  useLayoutEffect(() => {
+    if (url === undefined || shown.current?.url === url) return
+
+    return loadBlockLogo(url, (image) => {
+      shown.current = { url, image }
+      setLoadedUrl(url)
+    })
+  }, [url])
+
+  return shown.current?.url === url ? shown.current?.image : undefined
 }
 
 /** ブロックのロゴ 1 つ。画像を読み込めるまでは、メーカーシンボルの文字を表示する。 */
 function BlockLogo({ symbol, colors, makerCatalog }: { readonly symbol: string; readonly colors: readonly Color[]; readonly makerCatalog: MakerCatalog }) {
-  const ref = useRef<HTMLSpanElement>(null)
-  // `useEffect` は描画の後へ遅れるので使わない。要素を組み立てた時点で当て始める。
-  useLayoutEffect(() => {
-    const path = Object.hasOwn(makerCatalog, symbol) ? makerCatalog[symbol]?.logo : undefined
-    if (path === undefined) return
-    const url = makerLogoUrl(path, primaryColorOf(colors), artworkOrigin())
-    if (url !== undefined) applyBlockLogo(ref.current!, url)
-  }, [])
+  const path = Object.hasOwn(makerCatalog, symbol) ? makerCatalog[symbol]?.logo : undefined
+  const image = useBlockLogo(path === undefined ? undefined : makerLogoUrl(path, primaryColorOf(colors), artworkOrigin()))
   const name = makerNameOf(symbol, makerCatalog)
 
   return (
-    <span ref={ref} class="block-logo" role="img" aria-label={`ブロック：${name}`} title={name}>
-      <span class="" style={{ '--block-logo-label-length': String(symbol.length) }}>{symbol}</span>
+    <span
+      class={image === undefined ? 'block-logo' : 'block-logo block-logo--image'}
+      role="img"
+      aria-label={`ブロック：${name}`}
+      title={name}
+      style={image === undefined ? undefined : { width: `${(2.2 * image.naturalWidth) / image.naturalHeight}em`, backgroundImage: 'url(' + JSON.stringify(image.src) + ')' }}
+    >
+      {image === undefined && <span class="" style={{ '--block-logo-label-length': String(symbol.length) }}>{symbol}</span>}
     </span>
   )
 }
@@ -133,10 +155,13 @@ function TraitsAndStats({ card, makerCatalog }: { readonly card: FaceCard; reado
   const symbols = printedSymbolsOf(card)
   const unit = card.type === 'ユニット'
 
+  const hasStats = unit || symbols.length > 0
+  if (traits.length === 0 && !hasStats) return null
+
   return (
-    <>
+    <div class="card-art-footer">
       {traits.length > 0 && <span class="card__traits">{traits.join(' | ')}</span>}
-      {(unit || symbols.length > 0) && (
+      {hasStats && (
         <div class="card__stats">
           {unit && card.bp !== undefined && <Stat kind="bp" label="BP" base={card.bp} modified={card.modified?.bp} direction={card.modified?.bpDirection} />}
           <span class="block-logos">
@@ -145,50 +170,65 @@ function TraitsAndStats({ card, makerCatalog }: { readonly card: FaceCard; reado
           {unit && card.sp !== undefined && <Stat kind="sp" label="SP" base={card.sp} modified={card.modified?.sp} direction={card.modified?.spDirection} />}
         </div>
       )}
-    </>
+    </div>
   )
 }
 
-/**
- * 表向きの面。盤面（`CardFace`）とデッキ構築（`PoolCardFace`）で共有する（ADR-0028）。
- *
- * 下の並びは、絵を当てる前のものである。絵を当てる時（`applyCardArtwork`）に、名前の行などが
- * 下段へ移る。
- */
+/** レベルの表示（アイコン＋数字）。面を表示しない所（1 行表示）では、`spoken` で読み上げの名前を付ける。 */
+export function LevelBadge({ colors, level, spoken }: { readonly colors: readonly Color[]; readonly level: number; readonly spoken?: boolean }) {
+  return (
+    <span class="card__level" {...(spoken === true ? { role: 'img', 'aria-label': `レベル ${level}` } : {})}>
+      <img src={LEVEL_ICON_URL[primaryColorOf(colors)]} alt="" />
+      <span class="">{String(level)}</span>
+    </span>
+  )
+}
+
+/** 面の根の要素のクラス。種別と本文の有無で、CSS が絵と枠の置き方を変更する。 */
+function faceClassOf(type: FaceFields['type'], showText: boolean | undefined): string {
+  return [
+    'card__face',
+    showText === false ? 'card-art-textless' : '',
+    'card-art-face',
+    type !== 'ユニット' ? 'card-art-nonunit' : '',
+    type === 'トラップ' ? 'card-art-trap' : '',
+  ]
+    .filter((name) => name !== '')
+    .join(' ')
+}
+
+/** 表向きの面。盤面（`CardFace`）とデッキ構築（`PoolCardFace`）で共有する（ADR-0028）。 */
 function VisibleFace({ card, big, showText, makerCatalog }: FaceProps & { readonly card: FaceCard }) {
   const ref = useRef<HTMLDivElement>(null)
+  const artworkPath = card.artwork?.url
   // 子の layout effect（ロゴ）の後に走る。`useEffect` は描画の後へ遅れるので使わない。
   useLayoutEffect(() => {
-    applyCardArtwork(ref.current!, card, big === true)
-  }, [])
+    applyCardArtwork(ref.current!, card)
+  }, [artworkPath])
 
   // 継続効果が移動方向を変更していれば、変更後の向きで描く（ADR-0071）。
   const icons = <CardIcons card={{ ...card, moveIcon: appliedMoveIconOf(card), lostMoveIcon: lostMoveIconOf(card) }} />
   const keywords = <Keywords keywords={card.keywords} granted={card.grantedKeywords} />
-  const title = (
-    <div class="card__title">
-      <Star count={card.stars} reverse={false} />
-      <Star count={card.reverseStars} reverse />
-      <span class="card__name">{card.name}</span>
-      {big && keywords}
-    </div>
-  )
+  const flavor = card.artwork?.flavor
 
   return (
-    <div ref={ref} class={showText === false ? 'card__face card-art-textless' : 'card__face'}>
+    // 絵が替わる時は、要素ごと作成し直す。`card-art.ts` は、一度置かれた要素の絵を差し替えない。
+    <div key={artworkPath ?? ''} ref={ref} class={faceClassOf(card.type, showText)}>
       <div class="card__top">
-        <span class="card__level">
-          <img src={LEVEL_ICON_URL[primaryColorOf(card.colors)]} alt="" />
-          <span class="">{String(card.level)}</span>
-        </span>
+        <LevelBadge colors={card.colors} level={card.level} />
         <span class="card__kind">{card.type}</span>
       </div>
-      {!big && title}
       <div class="card__bottom">
-        {big && title}
+        <div class="card__title">
+          <Star count={card.stars} reverse={false} />
+          <Star count={card.reverseStars} reverse />
+          <span class="card__name">{card.name}</span>
+          {big && keywords}
+        </div>
         {big && showText !== false ? (
           <div class="card__text">
             <div class="card__lines">
+              {flavor ? <p class="card-art-flavor">{`【${flavor}】`}</p> : null}
               <CardTextParagraphs lines={card.text} />
               <GrantedParagraphs granted={card.grantedKeywords ?? []} />
             </div>
@@ -222,4 +262,22 @@ export function CardFace({ card, ...props }: FaceProps & { readonly card: CardVi
  */
 export function PoolCardFace({ face, ...props }: FaceProps & { readonly face: WireCardFace }) {
   return <VisibleFace card={{ ...faceFieldsOf(face), modified: undefined, damage: 0 }} {...props} />
+}
+
+/** カードの面を、盤面に関わらない場所（プール・デッキ・デッキ一覧）で使う枠に入れたもの（ADR-0028）。 */
+export function PoolCard({ face, pinned, frame, ...props }: FaceProps & {
+  readonly face: WireCardFace
+  readonly pinned?: boolean
+  /** 枠の要素に付ける属性とイベント。 */
+  readonly frame?: HTMLAttributes<HTMLDivElement>
+}) {
+  const classes = ['card', `card--色-${primaryColorOf(face.colors)}`]
+  if (props.big) classes.push('card--拡大')
+  if (pinned) classes.push('card--詳細中')
+
+  return (
+    <div class={classes.join(' ')} {...frame}>
+      <PoolCardFace face={face} {...props} />
+    </div>
+  )
 }

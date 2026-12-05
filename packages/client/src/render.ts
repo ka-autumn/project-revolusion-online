@@ -1,12 +1,15 @@
-import { makerNameOf, metadataRowsOf } from './card-metadata.js'
+import { metadataRowsOf } from './card-metadata.js'
 import type { MakerCatalog } from '@revolution/engine'
 
-import { COLORS, DUEL_FORMATS } from '@revolution/engine'
 import { FOCUS_KEY_ATTRIBUTE, REGION_ATTRIBUTE, type Region, wireBoardKeyboard } from './board-keyboard.js'
 import { highlightedSquares } from './area-highlight.js'
-import { CardFace, LEVEL_ICON_URL, PoolCardFace } from './card-face.js'
+import { CardFace, LEVEL_ICON_URL, PoolCard } from './card-face.js'
+import { Flavor, OperationalNote } from './card-notes.js'
+import { LabelIcons, LabelList } from './deck-labels.js'
+import { Chip, ColorChipContent, FilterRow } from './filter-chips.js'
+import { RulesPicker } from './rules-picker.js'
 import type { FaceOptions } from './card-face.js'
-import { moveIconElement, starElement } from './card-icons.js'
+import { starElement } from './card-icons.js'
 import { cardTextParagraphs } from './card-text.js'
 import { renderDetachedElement } from './detached-render.js'
 import { grantedAbilitiesBox, grantedParagraphs, keywordsElement } from './granted-keyword.js'
@@ -41,8 +44,10 @@ import type {
   WireRoomRules,
 } from '@revolution/engine'
 import { h } from 'preact'
+import type { ComponentChild } from 'preact'
 import cardBackMini from './assets/card-back-mini.svg'
 import {
+  DECK_DESCRIPTION_LIMIT,
   DECK_NAME_LIMIT,
   POOL_BATCH,
   UNUSABLE_REASON,
@@ -55,25 +60,17 @@ import {
 } from './deck-builder.js'
 import type {
   AutoDeckLabel,
-  CardDetail,
-  CheckView,
   ConfirmView,
   DeckColor,
-  DeckEditorModal,
-  DeckRow,
-  LevelBar,
   LobbyDeck,
   OwnedDeckRow,
   PresetRow,
-  PoolRow,
-  PoolView,
-  TypeCount,
 } from './deck-builder.js'
 import type { ActionView, AimKind, AskOption, AskView, ChoiceView, DestinationView, MayView, PickView } from './input-model.js'
 import { countName, DISPLAY_NAME_LIMIT } from './name-count.js'
 import { zoneTally } from './zone-tally.js'
 import type { TallySymbol, TallyZone } from './zone-tally.js'
-import { PHONE_BACKDROP, PHONE_OPENER, PHONE_SHEET, rulesSummaryOf, tabAfterKey } from './phone.js'
+import { PHONE_BACKDROP, PHONE_OPENER, PHONE_SHEET, phonePanelId, phoneTabId, tabAfterKey } from './phone.js'
 import {
   NOTICE_TABS,
   type NoticeRow,
@@ -94,19 +91,16 @@ import {
   siblingsOf,
 } from './notices-view.js'
 import type { Notice } from '@revolution/notices'
-import type { BuilderTab, DuelSheet, LobbyMode, PhoneControl } from './phone.js'
+import type { DuelSheet, LobbyMode, PhoneControl } from './phone.js'
 import { peekGuide, peekStats } from './phone-peek.js'
 import type { PeekPlace } from './phone-peek.js'
-import { builderSight } from './phone-scroll.js'
-import { COLORLESS, emptyFilter, isFiltering, MOVE_SHAPES, toggled, typeShownAs } from './pool-filter.js'
-import type { FilterChoices, MoveShape, NumberRange, PoolFilter, StarChoice } from './pool-filter.js'
+import { COLORLESS } from './pool-filter.js'
 import type { CopyState, MyShareRow, PublicCardSection, RecipeCardRow, RecipeSummaryRow, ShareDraft, ShareRow, SharingState } from './recipe.js'
 import type {
   AbilityView,
   BattleView,
   BoardView,
   CardView,
-  FaceFields,
   Overlay,
   Paged,
   PendingAbilityView,
@@ -147,11 +141,9 @@ import {
  */
 
 let makerCatalog: MakerCatalog = {}
-let expansionCodes: Readonly<Record<string, string>> = {}
 
-export function configureCardMetadata(makers: MakerCatalog, codes: Readonly<Record<string, string>>): void {
+export function configureCardMetadata(makers: MakerCatalog): void {
   makerCatalog = makers
-  expansionCodes = codes
 }
 
 
@@ -311,11 +303,6 @@ function svgElement(tag: string, attributes: Readonly<Record<string, string>>): 
 /** 盤面のカードの見える面（`CardFace`）の橋渡し（ADR-0078）。 */
 function faceElement(card: CardView, options: FaceOptions = {}): HTMLElement {
   return renderDetachedElement(h(CardFace, { card, makerCatalog, ...options }))
-}
-
-/** デッキ構築のカードの見える面（`PoolCardFace`）の橋渡し（ADR-0078）。 */
-function poolFaceElement(face: WireCardFace, options: FaceOptions = {}): HTMLElement {
-  return renderDetachedElement(h(PoolCardFace, { face, makerCatalog, ...options }))
 }
 
 function cardElement(card: CardView, picking?: BoardPicking, options: FaceOptions = {}): HTMLElement {
@@ -1046,14 +1033,7 @@ export interface ChosenRules {
   readonly restriction: RestrictionChoice | undefined
 }
 
-/** 禁止／制限リストを当てないことを指す `select` の値。リストの識別子とは重ならない——リストは番号で指す。 */
-const UNRESTRICTED_VALUE = '制限なし'
-
-/**
- * 作る部屋のルールを選ぶところ（ADR-0021）。選べるものは届いたものだけである。
- *
- * 形式が 1 つしか無くても出す。どの形式で打つ部屋かは、作る人にも分かっていなければならない。
- */
+/** 作成する部屋のルールを選ぶところ（`RulesPicker`）の橋渡し（ADR-0078）。 */
 function rulesPicker(
   restrictions: readonly WireRestrictionList[],
   chosen: ChosenRules,
@@ -1061,60 +1041,9 @@ function rulesPicker(
   caption?: string,
   focusKey?: string,
 ): HTMLElement {
-  const node = element('div', 'lobby__rules')
-  if (caption !== undefined) node.append(element('p', 'lobby__rules-caption', caption))
-
-  const formatLabel = element('label', 'lobby__rule')
-  formatLabel.append(element('span', 'lobby__rule-label', '形式'))
-  const formats = document.createElement('select')
-  formats.className = 'lobby__rule-select'
-  // 選び直すと描き直す（ロビーは、合わないデッキの表示を追従させる）ので、手を戻す印を付ける。
-  if (focusKey !== undefined) formats.dataset[KEEP_FOCUS] = `${focusKey}-形式`
-  for (const format of DUEL_FORMATS) {
-    const option = document.createElement('option')
-    option.value = format
-    option.textContent = format
-    // 選ばれていなければ先頭が選ばれた形になる。サーバも選ばれなかった形式を構築戦にする。
-    option.selected = format === chosen.format
-    formats.append(option)
-  }
-  formats.addEventListener('change', () => {
-    const format = DUEL_FORMATS.find((each) => each === formats.value)
-    if (format !== undefined) handlers.onFormat(format)
-  })
-  formatLabel.append(formats)
-  node.append(formatLabel)
-
-  const restrictionLabel = element('label', 'lobby__rule')
-  restrictionLabel.append(element('span', 'lobby__rule-label', '禁止／制限リスト'))
-  const lists = document.createElement('select')
-  lists.className = 'lobby__rule-select'
-  if (focusKey !== undefined) lists.dataset[KEEP_FOCUS] = `${focusKey}-リスト`
-  // 渡されたリストを先に、制限なしを後に並べる。 選ばれていなければ先頭が選ばれた形になり、
-  // サーバも選ばれなかった部屋に渡された先頭のリストを当てる（リストが無ければ制限なし）ので、
-  // 出ているものと当たるものがずれない。
-  restrictions.forEach((list, index) => {
-    const option = document.createElement('option')
-    option.value = String(index)
-    option.textContent = list.name
-    option.selected = chosen.restriction?.kind === '禁止／制限リスト' && chosen.restriction.id === list.id
-    lists.append(option)
-  })
-  const unrestricted = document.createElement('option')
-  unrestricted.value = UNRESTRICTED_VALUE
-  unrestricted.textContent = '制限なし'
-  unrestricted.selected = chosen.restriction?.kind === '制限なし'
-  lists.append(unrestricted)
-  lists.addEventListener('change', () => {
-    if (lists.value === UNRESTRICTED_VALUE) return handlers.onRestriction({ kind: '制限なし' })
-
-    const list = restrictions[Number(lists.value)]
-    if (list !== undefined) handlers.onRestriction({ kind: '禁止／制限リスト', id: list.id })
-  })
-  restrictionLabel.append(lists)
-  node.append(restrictionLabel)
-
-  return node
+  return renderDetachedElement(
+    h(RulesPicker, { restrictions, chosen, onFormat: handlers.onFormat, onRestriction: handlers.onRestriction, caption, focusKey }),
+  )
 }
 
 /** 部屋の名前として受け取る長さの上限（`server` の `room.ts` の `NAME_LIMIT` と同じ）。 */
@@ -1217,11 +1146,6 @@ export interface LobbyView {
  * 入り込まない。押した元・閉じる口・フォーカスの扱いは、既存の窓（`confirmElement`）に合わせる——
  * 開いたら中へ、閉じたら開いた元へ手を戻す（置き直しは `phone-focus.ts`）。
  */
-
-const phoneTabId = (name: string, value: string): string => `phone-tab-${name}-${value}`
-const phonePanelId = (name: string, value: string, at: number): string => `phone-panel-${name}-${value}-${at}`
-/** デッキ構築のタブの並びの名前。タブと中身の両方が同じ名前で結ぶ。 */
-const BUILDER_TABS = 'デッキ構築'
 
 /**
  * タブが出す中身に、タブとの結び付きを付ける。中身の名前はタブの文字になり、タブからは `aria-controls` で指される。
@@ -2505,7 +2429,7 @@ function deckSearchPanelElement(view: DeckListView, handlers: DeckListHandlers):
     view.allColors,
     view.colorFilter,
     handlers.onColorFilter,
-    (color) => colorChipContent(color as DeckColor),
+    (color) => h(ColorChipContent, { color: color as DeckColor }),
   )
   if (colorRow !== undefined) body.append(colorRow)
 
@@ -2518,7 +2442,7 @@ function deckSearchPanelElement(view: DeckListView, handlers: DeckListHandlers):
     handlers.onLabelFilter,
     (value) => {
       const label = labelOf(value)
-      return label === undefined ? [value] : [...labelIconNodes(label), value]
+      return label === undefined ? value : [h(LabelIcons, { label }), value]
     },
     (value) => {
       const label = labelOf(value)
@@ -2665,102 +2589,12 @@ export function deckListElement(view: DeckListView, handlers: DeckListHandlers):
   return node
 }
 
-/** デッキを組むところで押せるもの（#193、ADR-0028）。 */
-export interface DeckEditorHandlers extends Pick<LobbyHandlers, 'onFormat' | 'onRestriction'> {
-  /** ✏️ を押して、名前をその場で打ち込めるようにする。 */
-  readonly onEditNameStart: () => void
-  /** 名前を 1 文字打った。描き直しても打ちかけが残るように、呼ぶ側が覚えておく。 */
-  readonly onEditName: (name: string) => void
-  /** Enter で決める。 */
-  readonly onEditNameCommit: (name: string) => void
-  /** 入力欄を離れて決める。離れたきっかけのボタンの操作が済むまで、描き直しを待つ（呼ぶ側）。 */
-  readonly onEditNameLeave: (name: string) => void
-  /** Esc でやめる。打ち込みかけは捨てる。 */
-  readonly onEditNameCancel: () => void
-  readonly onDescription: (description: string) => void
-  /** 組むところの帯から窓を開く・閉じる。 */
-  readonly onOpenModal: (modal: DeckEditorModal) => void
-  readonly onCloseModal: () => void
-  readonly onAdd: (key: string) => void
-  readonly onRemove: (key: string) => void
-  /** 詳しく出したままにするカードを決める。同じカードをもう一度押したら、やめる。 */
-  readonly onPin: (key: string) => void
-  readonly onSave: () => void
-  /** デッキの一覧に戻る。保存していない変更を捨てるかを尋ねるのは呼ぶ側である。 */
-  readonly onBack: () => void
-  /** 絞り込みの条件を変えた。覚えておくのも、絞り込むのも呼ぶ側である（`pool-filter.ts`）。 */
-  readonly onFilter: (filter: PoolFilter) => void
-  /** 詳しく絞り込むところを開く・閉じる。 */
-  readonly onFilterOpen: (open: boolean) => void
-  /** 折りたためる絞り込みの項目が開いた・閉じた。`open` はブラウザが反映した後の開閉。 */
-  readonly onToggleFold: (key: string, open: boolean) => void
-  /** カード一覧の表示の形を切り替える。 */
-  readonly onPoolView: (view: PoolView) => void
-  /** スクロールで一覧の続きを描き足す。 */
-  readonly onShowMorePool: () => void
-  /** カードの詳細を開く・畳む。描き直さず、押した場でも切り替える（呼ぶ側）。 */
-  readonly onToggleDetail: () => void
-}
-
-/** デッキを組むところに出すもの（#193、ADR-0028）。どれも `deck-builder.ts` がすでに組み立てている。 */
-export interface DeckEditorView {
-  readonly name: string
-  /** ✏️ で名前をその場で打ち込んでいる途中の値。打ち込んでいなければ `undefined`。 */
-  readonly editingName: string | undefined
-  /** 一度でも保存したデッキか。保存したことが無ければ「保存しました」とは出さない。 */
-  readonly saved: boolean
-  readonly description: string
-  readonly count: number
-  readonly unsaved: boolean
-  /** 保存できるか。返事を待っている間と、使えないカードが入っている間は押せない。 */
-  readonly savable: boolean
-  readonly check: CheckView
-  /** 絞り込んだ後のプール。並びはそのまま——描く枚数は `poolShown` で絞る。 */
-  readonly pool: readonly PoolRow[]
-  /** 絞り込む前のプールの種類の数。「何種のうち何種」を出す。 */
-  readonly poolTotal: number
-  readonly poolView: PoolView
-  /** カード一覧で、面（または行）を描いている枚数。 */
-  readonly poolShown: number
-  readonly filter: PoolFilter
-  readonly filterChoices: FilterChoices
-  /** 詳しく絞り込むところを開いているか。 */
-  readonly filterOpen: boolean
-  /** 折りたためる絞り込みの項目のうち、開いているものの名前。 */
-  readonly openFolds: ReadonlySet<string>
-  /** カードの詳細を開いているか。 */
-  readonly detailOpen: boolean
-  readonly deck: readonly DeckRow[]
-  readonly detail: (key: string) => CardDetail | undefined
-  readonly pinned: string | undefined
-  readonly restrictions: readonly WireRestrictionList[]
-  readonly rules: ChosenRules
-  readonly refusal: string | undefined
-  /** デッキの中身から自動で付くラベル（ADR-0028）。 */
-  readonly labels: readonly AutoDeckLabel[]
-  /** デッキの内訳：レベルの段ごとの、色別の枚数。 */
-  readonly levelBars: readonly LevelBar[]
-  /** デッキの内訳：種別ごとの枚数。 */
-  readonly typeCounts: readonly TypeCount[]
-  /** デッキの内訳：スターの合計。 */
-  readonly starTotal: number
-  /** 組むところの帯から開いている窓。「ラベル」は #229 が済むまで無い。 */
-  readonly modal: DeckEditorModal | undefined
-  /** スマートフォンの並べ方の状態と窓口（ADR-0034）。PC の幅では `undefined`。 */
-  readonly phone: PhoneControl | undefined
-}
-
-
-/** デッキの解説として受け取る長さの上限（`server` の `owned-deck.ts` の `DECK_DESCRIPTION_LIMIT` と同じ）。 */
-const DECK_DESCRIPTION_LIMIT = 1000
-
 /**
  * 描き直しても、スクロールした位置を戻す印（`index.ts` の `draw`）。
  *
- * 画面は丸ごと描き直される。 1 枚入れるたびに、確かめた結果が届くたびに作り直すので、長い
- * 一覧が毎回先頭へ戻ると、続けて入れられない。縦（`scrollTop`）だけでなく横（`scrollLeft`）も
- * 戻す（`index.ts` の `scrollPositions`）——1 行表示を狭い幅で横にスクロールした状態から
- * ＋・−を押しても、左端へ戻らないようにするため（ADR-0028）。
+ * 命令的に組み立てる画面は、描き直すたびに要素を作成し直す。長い一覧が毎回先頭へ戻ると続けて
+ * 選べないので、属性の付いた要素の位置を戻す。縦（`scrollTop`）だけでなく横（`scrollLeft`）も戻す
+ * （`index.ts` の `scrollPositions`）。要素が残る部品の画面（デッキ構築）には付けない（ADR-0078）。
  */
 export const KEEP_SCROLL = 'keepScroll'
 
@@ -2769,7 +2603,7 @@ export const KEEP_SCROLL = 'keepScroll'
  *
  * 付けるのは入力欄だけではない。押して選ぶ行・「…」・タブ・ページ送り・カルーセルのように、押した
  * あとに画面が作り直される要素にも付ける——戻さないと、押すたびに手が文書の先頭へ落ちる。入力欄なら、
- * 打っていた位置も戻す。絞り込みの文字は 1 文字打つたびに一覧を作り直すので、戻さないと 1 文字ごとに
+ * 打っていた位置も戻す。デッキ一覧の検索は 1 文字打つたびに一覧を作成し直すので、戻さないと 1 文字ごとに
  * 打つ場所を見失う。値は画面の中で重ならない名前にする。
  */
 export const KEEP_FOCUS = 'keepFocus'
@@ -2781,735 +2615,33 @@ export const KEEP_FOCUS = 'keepFocus'
  */
 export const KEEP_FOCUS_INSTEAD = 'keepFocusInstead'
 
-/** 絞り込みの値 1 つ。選んでいるものは、色だけでなく太さでも分かる（`chip--選択中`、`aria-pressed` にも出る）。 */
-function chip(content: readonly (string | Node)[], pressed: boolean, onPress: () => void): HTMLElement {
-  const node = button('', onPress)
-  node.classList.add('chip')
-  node.classList.toggle('chip--選択中', pressed)
-  node.setAttribute('aria-pressed', String(pressed))
-  node.append(...content)
-
-  return node
+/** 絞り込みの値 1 つ（`Chip`）の橋渡し（ADR-0078）。 */
+function chip(label: string, pressed: boolean, onPress: () => void): HTMLElement {
+  return renderDetachedElement(h(Chip, { pressed, onPress, children: label }))
 }
 
-/**
- * 「すべて」＋選択肢の並び（ADR-0028）。「すべて」を押すと、その軸で絞らなくなる。
- *
- * `render` は 1 つの選択肢の中身（文字・アイコン）を返す。`ariaLabelOf` を渡せば、読み上げと
- * カーソルを乗せた時の説明にそれを使う（アイコンだけの選択肢のため）。
- */
-function chipsElement<T>(
-  values: readonly T[],
-  chosen: readonly T[],
-  onChoose: (next: readonly T[]) => void,
-  render: (value: T) => readonly (string | Node)[],
-  { ariaLabelOf, focusKey }: { readonly ariaLabelOf?: (value: T) => string; readonly focusKey?: string } = {},
-): HTMLElement {
-  const box = element('div', 'filter__chips')
-  const all = chip(['すべて'], chosen.length === 0, () => onChoose([]))
-  all.classList.add('chip--すべて')
-  if (focusKey !== undefined) all.dataset[KEEP_FOCUS] = focusKey + '-すべて'
-  box.append(all)
-  for (const value of values) {
-    const node = chip(render(value), chosen.includes(value), () => onChoose(toggled(chosen, value)))
-    if (focusKey !== undefined) node.dataset[KEEP_FOCUS] = focusKey + '-選択肢-' + String(value)
-    if (ariaLabelOf !== undefined) {
-      const label = ariaLabelOf(value)
-      node.setAttribute('aria-label', label)
-      node.title = label
-    }
-    box.append(node)
-  }
-
-  return box
-}
-
-/** 折りたためない絞り込みの軸 1 つ（ADR-0028）。項目名と選択肢を同じ行に並べる。選べるものが無ければ出さない。 */
+/** 折りたためない絞り込みの軸 1 つ（`FilterRow`）の橋渡し。選べるものが無ければ `undefined`。 */
 function filterRow<T>(
   label: string,
   values: readonly T[],
   chosen: readonly T[],
   onChoose: (next: readonly T[]) => void,
-  render: (value: T) => readonly (string | Node)[] = (value) => [String(value)],
+  render: (value: T) => ComponentChild,
   ariaLabelOf?: (value: T) => string,
 ): HTMLElement | undefined {
   if (values.length === 0) return undefined
 
-  const row = element('div', 'filter__row')
-  row.append(element('span', 'filter__label', label), chipsElement(values, chosen, onChoose, render, { ariaLabelOf }))
-
-  return row
+  return renderDetachedElement(h(FilterRow<T>, { label, values, chosen, onChoose, render, ariaLabelOf }))
 }
 
-/**
- * 折りたためる絞り込みの軸 1 つ（ADR-0028）。閉じている間は、項目名の横に選んでいる値を
- * 「 | 」でつないで並べる（収まらなければ省略）。選べるものが無ければ出さない。
- */
-function foldElement(
-  key: string,
-  label: string,
-  values: readonly string[],
-  chosen: readonly string[],
-  openFolds: ReadonlySet<string>,
-  onToggleFold: (key: string, open: boolean) => void,
-  onChoose: (next: readonly string[]) => void,
-  shownAs: (value: string) => string = (value) => value,
-  collapsedAs: (value: string) => string = shownAs,
-): HTMLElement | undefined {
-  if (values.length === 0) return undefined
-
-  const node = document.createElement('details')
-  node.className = 'fold'
-  node.open = openFolds.has(key)
-  // 描き直しで `open` を入れたときにも `toggle` は出る。反転させず、いまの開閉をそのまま渡す。
-  node.addEventListener('toggle', () => onToggleFold(key, node.open))
-
-  const focusKey = '絞り込み-' + key
-  const summary = document.createElement('summary')
-  summary.dataset[KEEP_FOCUS] = focusKey
-  summary.append(element('span', 'filter__label', label))
-  const picked = element(
-    'span',
-    `fold__picked${chosen.length === 0 ? ' fold__picked--すべて' : ''}`,
-    chosen.length === 0 ? 'すべて' : chosen.map(collapsedAs).join(' | '),
-  )
-  picked.title = chosen.join('・')
-  summary.append(picked)
-  node.append(summary)
-
-  const body = element('div', 'fold__body')
-  body.append(chipsElement(values, chosen, onChoose, (value) => [shownAs(value)], { focusKey }))
-  node.append(body)
-
-  return node
+/** カードの面を、盤面に関わらない場所（デッキ一覧・ロビー・レシピ）で使う枠（`PoolCard`）の橋渡し（ADR-0078）。 */
+function poolCardElement(face: WireCardFace, options: FaceOptions = {}): HTMLElement {
+  return renderDetachedElement(h(PoolCard, { face, makerCatalog, ...options }))
 }
 
-/**
- * 色の絞り込みの中身：色ごとのアイコン（レベルアイコンの形）＋色の名前（ADR-0028）。
- * 無色にはレベルアイコンが無いので、名前だけにする。
- */
-function colorChipContent(color: DeckColor): readonly Node[] {
-  if (color === COLORLESS) return [document.createTextNode(color)]
-  const icon = document.createElement('img')
-  icon.className = 'chip__color'
-  icon.src = LEVEL_ICON_URL[color]
-  icon.alt = ''
-
-  return [icon, document.createTextNode(color)]
-}
-
-/** スターの絞り込みの中身。「なし」以外はアイコンだけで出す（読み上げは `starChipAriaLabel`）。 */
-function starChipContent(choice: StarChoice): readonly (string | Node)[] {
-  switch (choice) {
-    case 'なし':
-      return ['なし']
-    case '★1':
-      return [starElement(1, false) ?? '★1']
-    case '★2':
-      return [starElement(2, false) ?? '★2']
-    case 'リバーススター':
-      return [starElement(1, true) ?? 'リバーススター']
-  }
-}
-
-function starChipAriaLabel(choice: StarChoice): string {
-  switch (choice) {
-    case 'なし':
-      return 'スターなし'
-    case '★1':
-      return 'スター 1'
-    case '★2':
-      return 'スター 2'
-    case 'リバーススター':
-      return 'リバーススター'
-  }
-}
-
-/** 移動方向の絞り込みの中身：ムーブアイコンの形そのもの（ADR-0028）。読み上げは形の名前を渡す。 */
-function moveShapeChipContent(label: string): readonly Node[] {
-  const shape = MOVE_SHAPES.find((each) => each.label === label)
-  const icon = moveIconElement(shape?.directions ?? [])
-  icon.removeAttribute('role')
-  icon.removeAttribute('aria-label')
-  icon.classList.add('chip__move')
-
-  return [icon]
-}
-
-/** 数の範囲を打ち込むところ（ＢＰ・ＳＰ）。空にすると、その側は区切らない。 */
-function rangeRow(label: string, range: NumberRange, focusKey: string, onRange: (range: NumberRange) => void): HTMLElement {
-  const row = element('div', 'filter__row')
-  row.append(element('span', 'filter__label', label))
-  const inputs = element('div', 'filter__range')
-
-  const input = (side: 'min' | 'max'): HTMLInputElement => {
-    const node = document.createElement('input')
-    node.className = 'filter__number'
-    node.type = 'number'
-    node.min = '0'
-    node.step = '500'
-    node.placeholder = side === 'min' ? '下限' : '上限'
-    node.setAttribute('aria-label', `${label}の${side === 'min' ? '下限' : '上限'}`)
-    node.value = range[side] === undefined ? '' : String(range[side])
-    node.dataset[KEEP_FOCUS] = `${focusKey}-${side}`
-    node.addEventListener('input', () => {
-      const value = node.value === '' ? undefined : Number(node.value)
-      onRange({ ...range, [side]: value !== undefined && Number.isFinite(value) ? value : undefined })
-    })
-    return node
-  }
-  inputs.append(input('min'), element('span', '', '〜'), input('max'))
-  row.append(inputs)
-
-  return row
-}
-
-/**
- * プールを絞り込むところ（#193、ADR-0028）。並びは ADR どおり：名前・テキスト → エキスパンション
- * → 色 → 種別 → レベル →（詳しく絞り込む）ＢＰ → ＳＰ → スター → 移動方向 → 発動条件
- * → キーワード能力 → ブロック → 作品名 → 属性。
- */
-function filterPanelElement(view: DeckEditorView, handlers: DeckEditorHandlers): HTMLElement {
-  const { filter, filterChoices: choices } = view
-  const change = (next: Partial<PoolFilter>): void => handlers.onFilter({ ...filter, ...next })
-
-  const reset = isFiltering(filter) ? smallButton('すべて外す', () => handlers.onFilter(emptyFilter())) : undefined
-  const panel = sectionPanel('panel--filter', '絞り込み', reset)
-  const body = element('div', 'panel__body')
-  // 選ぶたびに描き直すので、スクロールした位置を戻す（ADR-0028、`KEEP_SCROLL`）。
-  body.dataset[KEEP_SCROLL] = '絞り込み'
-
-  const search = document.createElement('input')
-  search.type = 'search'
-  search.placeholder = '名前・テキストで探す'
-  search.setAttribute('aria-label', '名前・テキストで探す')
-  search.value = filter.text
-  search.dataset[KEEP_FOCUS] = '絞り込みの文字'
-  // 変換している間は絞り込まない。 1 文字ごとに一覧を作り直すと入力欄も作り直され、変換中の
-  // 文字が消える。確定してから絞り込む。
-  search.addEventListener('input', (event) => {
-    if (!(event instanceof InputEvent && event.isComposing)) change({ text: search.value })
-  })
-  search.addEventListener('compositionend', () => change({ text: search.value }))
-  body.append(search)
-
-  const rows: (HTMLElement | undefined)[] = [
-    foldElement('エキスパンション', 'エキスパンション', choices.expansions, filter.expansions, view.openFolds, handlers.onToggleFold, (next) =>
-      change({ expansions: next }),
-      (value) => value,
-      (value) => Object.hasOwn(expansionCodes, value) ? expansionCodes[value]! : value,
-    ),
-    filterRow('色', choices.colors, filter.colors, (next) => change({ colors: next }), (color) => colorChipContent(color as DeckColor)),
-    filterRow('種別', choices.types, filter.types, (next) => change({ types: next }), (type) => [typeShownAs(type)], (type) => type),
-    filterRow(
-      'レベル',
-      choices.levels,
-      filter.levels,
-      (next) => change({ levels: next }),
-      (level) => [String(level)],
-      (level) => `レベル${level}`,
-    ),
-  ]
-  for (const row of rows) if (row !== undefined) body.append(row)
-
-  const more = smallButton(view.filterOpen ? '▴ 詳しい絞り込みを閉じる' : '▾ 詳しく絞り込む', () => handlers.onFilterOpen(!view.filterOpen))
-  more.classList.add('filter__more')
-  more.setAttribute('aria-expanded', String(view.filterOpen))
-  body.append(more)
-
-  if (view.filterOpen) {
-    const details: (HTMLElement | undefined)[] = [
-      rangeRow('ＢＰ', filter.bp, 'ＢＰ', (bp) => change({ bp })),
-      rangeRow('ＳＰ', filter.sp, 'ＳＰ', (sp) => change({ sp })),
-      filterRow('スター', choices.stars, filter.stars, (next) => change({ stars: next }), starChipContent, starChipAriaLabel),
-      filterRow(
-        '移動方向',
-        choices.moveIcons,
-        filter.moveIcons,
-        (next) => change({ moveIcons: next }),
-        moveShapeChipContent,
-        (label) => `移動方向：${label}`,
-      ),
-      filterRow('発動条件', choices.triggerConditions, filter.triggerConditions, (next) => change({ triggerConditions: next })),
-      foldElement('キーワード能力', 'キーワード能力', choices.keywords, filter.keywords, view.openFolds, handlers.onToggleFold, (next) => change({ keywords: next })),
-      foldElement('ブロック', 'ブロック', choices.blocks, filter.blocks, view.openFolds, handlers.onToggleFold, (next) => change({ blocks: next }), (symbol) => makerNameOf(symbol, makerCatalog)),
-      foldElement('作品名', '作品名', choices.works, filter.works, view.openFolds, handlers.onToggleFold, (next) => change({ works: next })),
-      foldElement('属性', '属性', choices.attributes, filter.attributes, view.openFolds, handlers.onToggleFold, (next) =>
-        change({ attributes: next }),
-      ),
-    ]
-    for (const row of details) if (row !== undefined) body.append(row)
-  }
-
-  panel.append(body)
-
-  return panel
-}
-
-/**
- * カードの詳細（ADR-0028）。見出しを押すと畳める。開閉は描き直さず、class を切り替えるだけに
- * する——画面は操作のたびに丸ごと作り直されるので、描き直しで開閉すると CSS の transition が
- * 効かない。
- */
-function poolDetailPanelElement(pinnedDetail: CardDetail | undefined, view: DeckEditorView, handlers: DeckEditorHandlers): HTMLElement {
-  const panel = element('section', `panel panel--detail${view.detailOpen ? '' : ' panel--detail-閉'}`)
-  panel.setAttribute('aria-label', 'カードの詳細')
-
-  const head = element('div', 'panel__head')
-  // 見出しの中に開閉のボタンを置く（button の中には見出しを入れられない）。
-  const heading = element('h2', 'panel__title')
-  const toggle = document.createElement('button')
-  toggle.type = 'button'
-  toggle.className = 'detail__toggle'
-  const chevron = element('span', 'detail__chevron', view.detailOpen ? '▾' : '▴')
-  toggle.append(element('span', '', 'カードの詳細'), chevron)
-  heading.append(toggle)
-  toggle.setAttribute('aria-expanded', String(view.detailOpen))
-  toggle.addEventListener('click', () => {
-    const opening = panel.classList.contains('panel--detail-閉')
-    panel.classList.toggle('panel--detail-閉', !opening)
-    toggle.setAttribute('aria-expanded', String(opening))
-    chevron.textContent = opening ? '▾' : '▴'
-    handlers.onToggleDetail()
-  })
-  head.append(heading)
-  panel.append(head)
-
-  const body = element('div', 'detail')
-  fillPoolDetail(body, pinnedDetail)
-  panel.append(body)
-
-  return panel
-}
-
-/** カードの詳細の中身を入れ替える。左に面、右に文字で全部を書く（ADR-0028）。 */
-function fillPoolDetail(node: HTMLElement, detail: CardDetail | undefined): void {
-  if (detail === undefined) {
-    node.replaceChildren(
-      element('p', 'detail__none', 'カードにカーソルを合わせると、ここに出ます。押すと出したままにします'),
-    )
-    return
-  }
-
-  const info = element('div', 'detail__info')
-  const title = element('div', 'detail__name')
-  const stars = [starElement(detail.face.stars, false), starElement(detail.face.reverseStars, true)].filter(
-    (each): each is HTMLElement => each !== undefined,
-  )
-  title.append(...stars, document.createTextNode(detail.name))
-  info.append(title)
-
-  // 注記の本文はテキストの下で、下へ送らないと見えない。あること自体は、送らなくても見える
-  // 名前のすぐ下に印で知らせる（ADR-0028）。
-  const noted = detail.operationalNote.length > 0
-  if (noted) info.append(element('p', 'detail__operational-mark', '注記あり'))
-
-  const rows = element('dl', 'detail__rows')
-  for (const row of detail.rows) rows.append(element('dt', '', row.label), element('dd', '', row.value))
-  info.append(rows)
-
-  if (detail.face.artwork?.flavor) info.append(flavorElement(detail.face.artwork.flavor, detail.face.colors, detail.face.type))
-  if (detail.text.length > 0) {
-    const text = element('div', 'detail__text')
-    text.append(...cardTextParagraphs(detail.text))
-    info.append(text)
-  }
-
-  if (noted) info.append(operationalNoteElement(detail.operationalNote))
-
-  if (detail.metadataRows.length > 0) {
-    const metadata = element('dl', 'detail__rows detail__metadata')
-    for (const row of detail.metadataRows) metadata.append(element('dt', '', row.label), element('dd', '', row.value))
-    info.append(metadata)
-  }
-
-  node.replaceChildren(poolCardElement(detail.face, { big: true, showText: false }), info)
-}
-
-/** カードの面を、盤面に関わらない場所（プール・デッキ・デッキ一覧）で使う形にする（ADR-0028）。 */
-function poolCardElement(face: WireCardFace, options: FaceOptions & { readonly pinned?: boolean } = {}): HTMLElement {
-  const classes = ['card', `card--色-${primaryColorOf(face.colors)}`]
-  if (options.big) classes.push('card--拡大')
-  if (options.pinned) classes.push('card--詳細中')
-  const node = element('div', classes.join(' '))
-  node.append(poolFaceElement(face, options))
-
-  return node
-}
-
-/** レベルの表示（アイコン＋数字）。1 行表示のように面を出さないところで使う。 */
-function levelBadgeElement(face: Pick<FaceFields, 'colors' | 'level'>): HTMLElement {
-  const node = element('span', 'card__level')
-  node.setAttribute('role', 'img')
-  node.setAttribute('aria-label', `レベル ${face.level}`)
-  const icon = document.createElement('img')
-  icon.src = LEVEL_ICON_URL[primaryColorOf(face.colors)]
-  icon.alt = ''
-  node.append(icon, element('span', '', String(face.level)))
-
-  return node
-}
-
-/** 1 種ぶんの、増やす・減らす口。 */
-function counterElement(key: string, name: string, count: number, handlers: DeckEditorHandlers): HTMLElement {
-  const node = element('div', 'counter')
-  // 役割の無い span の aria-label は読まれないことが多いので、枚数は組（group）の名前で伝える。
-  node.setAttribute('role', 'group')
-  node.setAttribute('aria-label', `「${name}」 デッキに ${count} 枚`)
-  const minus = button('−', () => handlers.onRemove(key))
-  minus.setAttribute('aria-label', `「${name}」を 1 枚抜く`)
-  minus.toggleAttribute('disabled', count === 0)
-  const badge = element('span', `counter__count${count > 0 ? ' counter__count--入っている' : ''}`, `×${count}`)
-  badge.setAttribute('aria-hidden', 'true')
-  const plus = button('＋', () => handlers.onAdd(key))
-  plus.setAttribute('aria-label', `「${name}」を 1 枚入れる`)
-  node.append(minus, badge, plus)
-
-  return node
-}
-
-/** カード表示（面を並べる）の 1 枚。 */
-function poolCardItemElement(
-  row: PoolRow,
-  pinned: boolean,
-  handlers: DeckEditorHandlers,
-  onHover: (key: string) => void,
-  phone: PhoneControl | undefined,
-): HTMLElement {
-  const item = element('div', `pool__item${row.count > 0 ? ' pool__item--入っている' : ''}`)
-  const card = poolCardElement(row.face, { pinned })
-  // 面は div の組み合わせなので button には入れられない。押せることは role で伝え、キー操作も足す
-  // （1 行表示の名前のボタンと同じく、詳細に出したままにしているかを aria-pressed で出す）。
-  card.tabIndex = 0
-  card.setAttribute('role', 'button')
-  // スマートフォンでは、出したままにするのではなく詳細のシートを開く。開いたままの状態を持たないので aria-pressed は付けない。
-  if (phone === undefined) card.setAttribute('aria-pressed', String(pinned))
-  else {
-    card.setAttribute('aria-haspopup', 'dialog')
-    card.dataset[PHONE_OPENER] = cardOpener('プール', row.key)
-  }
-  card.setAttribute('aria-label', `${row.face.name}（押すと${phone === undefined ? '詳細に出したままにする' : '詳細を開く'}）`)
-  const tap = (): void => tapCard(row.key, 'プール', handlers, phone)
-  card.addEventListener('mouseenter', () => onHover(row.key))
-  card.addEventListener('focus', () => onHover(row.key))
-  card.addEventListener('click', tap)
-  card.addEventListener('keydown', (event) => {
-    if (event.key !== 'Enter' && event.key !== ' ') return
-    event.preventDefault()
-    tap()
-  })
-  item.append(card, counterElement(row.key, row.face.name, row.count, handlers))
-
-  return item
-}
-
-/**
- * カードを 1 回押したときの動き。PC は詳細に出したままにする（ADR-0028）。スマートフォンはマウスを乗せられないので、
- * 詳細を下からのシートで開く（ADR-0034）。シートを閉じたとき手を戻す先として、押したものに印を付ける。
- * 同じカードがプールとデッキの両方に並ぶので、印には置き場所も入れる。
- */
-function tapCard(key: string, place: CardPlace, handlers: DeckEditorHandlers, phone: PhoneControl | undefined): void {
-  if (phone === undefined) {
-    handlers.onPin(key)
-    return
-  }
-
-  phone.send({ kind: 'カードのシートを開く', card: key, opener: cardOpener(place, key) })
-}
-
-type CardPlace = 'プール' | 'デッキ'
-
-/** シートを閉じたとき手を戻す先の印（`data-phone-opener`）。描き直しても、同じ印の要素へ戻る。 */
-const cardOpener = (place: CardPlace, key: string): string => `カード-${place}-${key}`
-
-/**
- * 1 行表示の 1 種（ADR-0028）。プールでもデッキでも使う。
- *
- * ＢＰ／ＳＰはプールの行（`withStats`）にだけ出す。デッキの行はレベル・種別・スター・名前・
- * 枚数だけにする（パートナーの ♥ は #228 が済んでから）。
- */
-function poolCardRowElement(
-  row: PoolRow,
-  pinned: boolean,
-  handlers: DeckEditorHandlers,
-  onHover: (key: string) => void,
-  withStats: boolean,
-  phone: PhoneControl | undefined,
-): HTMLElement {
-  const face = row.face
-  const node = element('div', `cardrow card--色-${primaryColorOf(face.colors)}${pinned ? ' cardrow--詳細中' : ''}`)
-  node.addEventListener('mouseenter', () => onHover(row.key))
-  node.append(levelBadgeElement(face), element('span', 'card__kind', face.type))
-  const stars = [starElement(face.stars, false), starElement(face.reverseStars, true)].filter(
-    (each): each is HTMLElement => each !== undefined,
-  )
-  node.append(...stars)
-
-  const name = document.createElement('button')
-  name.type = 'button'
-  name.className = 'cardrow__name'
-  name.textContent = face.name
-  const place: CardPlace = withStats ? 'プール' : 'デッキ'
-  if (phone === undefined) name.setAttribute('aria-pressed', String(pinned))
-  else {
-    name.setAttribute('aria-haspopup', 'dialog')
-    name.dataset[PHONE_OPENER] = cardOpener(place, row.key)
-  }
-  name.addEventListener('click', () => tapCard(row.key, place, handlers, phone))
-  name.addEventListener('focus', () => onHover(row.key))
-  node.append(name)
-
-  // 属性は出さない（狭い幅でも収まるように、ADR-0028）。ＢＰ・ＳＰはユニットだけ持つ。
-  if (withStats) {
-    node.append(element('span', 'cardrow__meta', face.type === 'ユニット' ? `BP ${face.bp} ／ SP ${face.sp}` : ''))
-  }
-  node.append(counterElement(row.key, face.name, row.count, handlers))
-
-  return node
-}
-
-/**
- * 使えないカード（プールに無いカード）の 1 行。
- *
- * 名前が分からないので、読み上げでは並び順（`ordinal`、使えないカードの中で 1 から数える）と枚数で
- * どの行の「抜く」かを区別する。識別子は意味の無い文字列なので出さない（ADR-0021）。
- */
-function unusableCardRowElement(key: string, count: number, ordinal: number, handlers: DeckEditorHandlers): HTMLElement {
-  const node = element('div', 'cardrow cardrow--使えない')
-  const remove = smallButton('抜く', () => handlers.onRemove(key))
-  remove.setAttribute('aria-label', `使えないカード ${ordinal} つめ（${count} 枚）を抜く`)
-  node.append(element('span', 'cardrow__name', `使えないカード ×${count}`), remove)
-
-  return node
-}
-
-/** カード表示・1 行表示の切り替え（ADR-0028）。 */
-function viewSwitchElement(current: PoolView, onChoose: (view: PoolView) => void): HTMLElement {
-  const node = element('div', 'viewswitch')
-  node.setAttribute('role', 'group')
-  node.setAttribute('aria-label', '表示の形')
-  const options: readonly { readonly view: PoolView; readonly label: string }[] = [
-    { view: 'カード', label: '▦ カード' },
-    { view: '一覧', label: '☰ 一覧' },
-  ]
-  for (const { view, label } of options) {
-    const b = button(label, () => onChoose(view))
-    b.setAttribute('aria-pressed', String(current === view))
-    node.append(b)
-  }
-
-  return node
-}
-
-/**
- * カード一覧（ADR-0028）。最初の数十枚だけ面を描き、スクロールで描き足す——1000 種になった時、
- * 描き直すたびに全部の面を作ると重いため。描き足した枚数は状態として持ち（`poolShown`）、
- * 絞り込みを変えたら先頭に戻す（呼ぶ側、`index.ts`）。
- */
-function poolListElement(view: DeckEditorView, handlers: DeckEditorHandlers, onHover: (key: string) => void): HTMLElement {
-  const scroller = element('div', 'pool')
-  scroller.dataset[KEEP_SCROLL] = 'プール'
-  const shown = view.pool.slice(0, view.poolShown)
-
-  if (view.poolView === 'カード') {
-    const grid = element('div', 'pool__grid')
-    for (const row of shown) grid.append(poolCardItemElement(row, row.key === view.pinned, handlers, onHover, view.phone))
-    scroller.append(grid)
-  } else {
-    const rows = element('div', 'rows')
-    for (const row of shown) rows.append(poolCardRowElement(row, row.key === view.pinned, handlers, onHover, true, view.phone))
-    scroller.append(rows)
-  }
-
-  if (view.pool.length === 0) scroller.append(element('p', 'pool__none', '条件に合うカードがありません'))
-  const hasMore = view.pool.length > view.poolShown
-  if (hasMore) {
-    const more = element('p', 'pool__more', `続きを表示しています…（${view.poolShown} / ${view.pool.length} 種）`)
-    scroller.append(more)
-    // 末尾の 1 行が枠の下端に近づいたら描き足す。scroll を待つ形にすると、大きい画面で最初の
-    // 数十枚が枠を埋めきらなかったときにスクロールが起きず、続きが描かれないまま止まる。
-    // 見張るのは 1 回だけにする——描き足すと画面ごと作り直され、この要素は捨てられる。
-    const watcher = new IntersectionObserver(
-      (entries) => {
-        if (!entries.some((entry) => entry.isIntersecting)) return
-        watcher.disconnect()
-        handlers.onShowMorePool()
-      },
-      // スマートフォンでは一覧は枠の中でスクロールせず、ページがスクロールする（ADR-0034）ので、見張るのは画面にする。
-      { root: view.phone === undefined ? scroller : null, rootMargin: '0px 0px 200px 0px' },
-    )
-    watcher.observe(more)
-  }
-
-  return scroller
-}
-
-/** 確かめた結果（ADR-0021、ADR-0028）。 */
-function checkElement(check: CheckView): HTMLElement {
-  const node = element('div', `check check--${check.kind}`)
-  switch (check.kind) {
-    case '確かめている':
-      node.append(element('p', '', '確かめています'))
-      break
-    case '確かめられない':
-      node.append(element('p', '', check.reason))
-      break
-    case '満たしている':
-      node.append(element('p', '', '規定を満たしています'))
-      break
-    case '満たしていない':
-      for (const line of check.lines) node.append(element('p', '', line))
-      break
-  }
-
-  return node
-}
-
-/**
- * スマートフォンの下の帯に出す、規定を満たしていないことの印（ADR-0034）。押すと「デッキ」のタブへ移り、
- * 確かめた結果の文が見える位置へ持っていく。PC の右の列が文で出すもの（`checkElement`）のうち、
- * 読み手が動く必要があるものだけを印にする。
- *
- * 使えなくなったカードがあって確かめられないときも出す。PC では不備と同じ見た目で出していて、
- * 保存もできないので、「カードを探す」のタブにいる間に気づけないと困る。
- */
-function checkNoticeElement(check: CheckView, phone: PhoneControl): HTMLElement | undefined {
-  let label: string
-  let spoken: string
-  switch (check.kind) {
-    case '満たしていない':
-      label = `規定外 ${check.lines.length} 件`
-      spoken = `規定を満たしていない点が ${check.lines.length} 件あります。押すとデッキのタブで見られます`
-      break
-    case '確かめられない':
-      label = '確かめられません'
-      spoken = '使えなくなったカードが入っています。押すとデッキのタブで見られます'
-      break
-    default:
-      return undefined
-  }
-
-  const node = button('', () => phone.send({ kind: '確かめた結果を見る', sight: builderSight() }))
-  node.classList.add('phonebar__notice')
-  node.setAttribute('aria-label', `${label}。${spoken}`)
-  node.dataset[KEEP_FOCUS] = '規定外の印'
-  const mark = element('span', 'phonebar__notice-mark', '⚠')
-  mark.setAttribute('aria-hidden', 'true')
-  node.append(mark, element('span', '', label))
-
-  return node
-}
-
-/** デッキの内訳：レベルの段ごとの、色別の積み上げ棒グラフ（ADR-0028）。 */
-function levelBreakdownElement(bars: readonly LevelBar[]): HTMLElement {
-  const figure = document.createElement('figure')
-  figure.className = 'levels'
-  figure.setAttribute('role', 'img')
-  const max = Math.max(1, ...bars.map((bar) => bar.total))
-  const summary = bars
-    .map((bar) => {
-      const byColor = bar.byColor
-        .filter((each) => each.count > 0)
-        .map((each) => `${each.color} ${each.count}`)
-        .join('・')
-      return `レベル${bar.label} ${bar.total} 枚（${byColor === '' ? 'なし' : byColor}）`
-    })
-    .join('、')
-  figure.setAttribute('aria-label', `レベルごとの枚数：${summary}`)
-  figure.append(element('span', 'levels__caption', 'レベルごとの枚数'))
-
-  const barsNode = element('div', 'levels__bars')
-  for (const bar of bars) {
-    const barNode = element('div', 'levels__bar')
-    barNode.append(element('span', '', String(bar.total)))
-    const stack = element('div', 'levels__stack')
-    stack.style.height = `${(bar.total / max) * 74}%`
-    for (const { color, count } of bar.byColor) {
-      if (count === 0) continue
-      // 無色には面の色が無いので、灰色の段にする（`levels__seg--無色`）。
-      const seg = element('div', `levels__seg ${color === COLORLESS ? 'levels__seg--無色' : `card--色-${color}`}`)
-      seg.style.flexGrow = String(count)
-      seg.title = `${color} ${count} 枚`
-      stack.append(seg)
-    }
-    barNode.append(stack)
-    barsNode.append(barNode)
-  }
-  figure.append(barsNode)
-
-  const axis = element('div', 'levels__axis')
-  for (const bar of bars) axis.append(element('span', '', bar.label))
-  figure.append(axis)
-
-  return figure
-}
-
-/** デッキの内訳：種別ごとの枚数と、その下にスターの合計（ADR-0028）。 */
-function typeCountsElement(typeCounts: readonly TypeCount[], starTotal: number): HTMLElement {
-  const list = element('ul', 'types')
-  list.setAttribute('aria-label', '種別ごとの枚数')
-  for (const { type, count } of typeCounts) {
-    const item = element('li', count === 0 ? 'types__zero' : '')
-    item.append(element('span', '', typeShownAs(type)), element('span', '', String(count)))
-    if (typeShownAs(type) !== type) item.setAttribute('aria-label', `${type} ${count}`)
-    list.append(item)
-  }
-  const starItem = element('li', 'types__stars')
-  starItem.setAttribute('aria-label', `スターの合計 ${starTotal} 個`)
-  const label = element('span', '')
-  const icon = starElement(1, false)
-  if (icon !== undefined) label.append(icon)
-  label.append('スター合計')
-  starItem.append(label, element('span', '', String(starTotal)))
-  list.append(starItem)
-
-  return list
-}
-
-/** ラベル 1 つ（ADR-0028）。自動で付いたか選んだかは、見た目にも読み上げにも出さない。 */
-function labelChipElement(label: AutoDeckLabel): HTMLElement {
-  const node = element('span', 'tag')
-  node.append(...labelIconNodes(label), document.createTextNode(label.label))
-  node.setAttribute('aria-label', `${label.group}：${label.label}`)
-
-  return node
-}
-
-/**
- * ラベルの先頭に付けるもの（ADR-0028）。色の構成（「赤単」「赤黒」）は、その色のレベルアイコンを
- * 名前に出てくる順に並べる。ほかは絵文字（`AUTO_LABEL_EMOJI`）。読み上げには出さない（名前で足りる）。
- */
-function labelIconNodes(label: AutoDeckLabel): readonly Node[] {
-  const emoji = AUTO_LABEL_EMOJI[label.label]
-  if (emoji !== undefined) return [element('span', 'tag__emoji', emoji)]
-  if (label.group !== '色の構成') return []
-
-  return COLORS.filter((color) => label.label.includes(color))
-    .sort((left, right) => label.label.indexOf(left) - label.label.indexOf(right))
-    .map((color) => {
-      const icon = document.createElement('img')
-      icon.className = 'tag__color'
-      icon.src = LEVEL_ICON_URL[color]
-      icon.alt = ''
-      return icon
-    })
-}
-
-/** ラベルの中身を表す絵文字（ADR-0028）。色の構成は色のアイコンで表すので、ここには多色だけを持つ。 */
-const AUTO_LABEL_EMOJI: Readonly<Record<string, string>> = {
-  アグロ: '⚡',
-  ミッドレンジ: '⚖️',
-  コントロール: '🛡️',
-  多色: '🌈',
-}
-
-/** ラベルの並び。 */
+/** ラベルの並び（`LabelList`）の橋渡し。 */
 function labelListElement(labels: readonly AutoDeckLabel[], extraClass = ''): HTMLElement {
-  const node = element('div', `taglist ${extraClass}`.trim())
-  node.setAttribute('aria-label', 'ラベル')
-  for (const label of labels) node.append(labelChipElement(label))
-
-  return node
+  return renderDetachedElement(h(LabelList, { labels, extraClass }))
 }
 
 /** 見出しの右に添える、小さいボタン。 */
@@ -3531,289 +2663,12 @@ function sectionPanel(extraClass: string, title: string, aside?: HTMLElement): H
   return node
 }
 
-/** 組むところの上の帯（ADR-0028）。名前の編集・解説・付いているラベル・形式とリストを並べる。 */
-function editorTopbarElement(view: DeckEditorView, handlers: DeckEditorHandlers): HTMLElement {
-  const bar = element('header', 'panel topbar')
-  bar.append(button('← デッキ一覧に戻る', handlers.onBack), element('h1', 'topbar__title', 'デッキ構築'), element('span', 'topbar__divider'))
-
-  const name = element('div', 'deckname')
-  if (view.editingName !== undefined) {
-    const input = document.createElement('input')
-    input.type = 'text'
-    input.maxLength = DECK_NAME_LIMIT
-    input.value = view.editingName
-    input.setAttribute('aria-label', 'デッキの名前')
-    input.dataset[KEEP_FOCUS] = 'デッキの名前'
-    input.addEventListener('input', () => handlers.onEditName(input.value))
-    input.addEventListener('keydown', (event) => {
-      if (event.key === 'Enter') handlers.onEditNameCommit(input.value)
-      if (event.key === 'Escape') handlers.onEditNameCancel()
-    })
-    // 描き直しで捨てられるときにも blur が出る（Chrome）。そのときは欄がまだ画面に残っているので、
-    // 描き直しが済むのを待ってから、画面に残っている欄を離れたときだけ決める。
-    input.addEventListener('blur', () => {
-      queueMicrotask(() => {
-        if (input.isConnected) handlers.onEditNameLeave(input.value)
-      })
-    })
-    name.append(input)
-    // ✏️ を押した直後に手を移す。描き直しの後は `index.ts` が打っていた位置ごと戻しているので動かさない。
-    queueMicrotask(() => {
-      if (document.activeElement !== input) input.focus()
-    })
-  } else {
-    name.append(
-      element('span', 'deckname__text', view.name),
-      iconButton('✏️', 'デッキの名前を変える', handlers.onEditNameStart),
-    )
-  }
-  bar.append(name)
-
-  // スマートフォンでは、解説・ラベル・形式・禁止／制限リストを「デッキの設定」に畳む。上の段が大きいと、カードプールが
-  // 1 段ほどしか見えなくなるため。畳んでいても、いまの形式とリストは見出しで分かる（ADR-0034）。
-  const phone = view.phone
-  if (phone !== undefined) {
-    const summary = rulesSummaryOf(DUEL_FORMATS, view.rules.format, view.restrictions, view.rules.restriction)
-    bar.append(
-      phoneToggleElement(`デッキの設定（${summary}）`, phone.state.builderSettings, 'デッキの設定', 'phone-settings-toggle', () =>
-        phone.send({ kind: '構築の設定を開閉' }),
-      ),
-    )
-    if (!phone.state.builderSettings) return bar
-  }
-
-  const description = smallButton(view.description ? '📝 解説' : '📝 解説を書く', () => handlers.onOpenModal('解説'))
-  description.setAttribute('aria-haspopup', 'dialog')
-  bar.append(description, labelListElement(view.labels, 'taglist--bar'), element('span', 'topbar__spacer'))
-
-  bar.append(rulesPicker(view.restrictions, view.rules, handlers))
-
-  return bar
-}
-
-/** 解説を読む・書く窓（ADR-0028）。押す前に尋ねるところ（`.confirm`）と同じ見た目にする。 */
-function descriptionModalElement(view: DeckEditorView, handlers: DeckEditorHandlers): HTMLElement {
-  const layer = element('div', 'confirm')
-  const box = element('div', 'confirm__box')
-  box.setAttribute('role', 'dialog')
-  box.setAttribute('aria-modal', 'true')
-  box.setAttribute('aria-label', 'デッキの解説')
-  box.append(element('h2', 'confirm__title', `「${view.name}」の解説`))
-
-  const body = element('div', 'confirm__body')
-  const textarea = document.createElement('textarea')
-  textarea.rows = 8
-  textarea.maxLength = DECK_DESCRIPTION_LIMIT
-  textarea.placeholder = '解説（無くてもかまいません）'
-  textarea.value = view.description
-  textarea.dataset[KEEP_FOCUS] = 'デッキの解説'
-  textarea.addEventListener('input', () => handlers.onDescription(textarea.value))
-  body.append(textarea, element('p', 'confirm__hint', '保存するまで、デッキには残りません（1000 文字まで）'))
-  box.append(body)
-
-  const buttons = element('div', 'confirm__buttons')
-  buttons.append(button('閉じる', handlers.onCloseModal, true))
-  box.append(buttons)
-  layer.append(box)
-
-  layer.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') handlers.onCloseModal()
-  })
-  layer.addEventListener('click', (event) => {
-    if (event.target === layer) handlers.onCloseModal()
-  })
-  queueMicrotask(() => textarea.focus())
-
-  return layer
-}
-
-/**
- * スマートフォンで、カードを 1 回押したときの詳細のシート（ADR-0034）。カードの詳細と、1 枚抜く・今の枚数・1 枚入れるの口、
- * 一番下に閉じる口を置く。枚数の増減は一覧の下の＋・−と同じ手（`onAdd`・`onRemove`）で、送るものは変わらない。
- * 詳細が引けないカード（プールから消えた）なら出さない。
- */
-function cardSheetElements(view: DeckEditorView, handlers: DeckEditorHandlers, phone: PhoneControl, key: string): HTMLElement[] | undefined {
-  const detail = view.detail(key)
-  if (detail === undefined) return undefined
-
-  const close = (): void => phone.send({ kind: 'カードのシートを閉じる' })
-  const sheet = element('section', 'phone-sheet')
-  phoneSheetMarks(sheet, `「${detail.name}」の詳細`, close)
-  const body = element('div', 'detail')
-  fillPoolDetail(body, detail)
-
-  const count = view.deck.find((row) => row.kind === '使える' && row.key === key)?.count ?? 0
-  const counter = element('div', 'phone-sheet__counter')
-  counter.setAttribute('role', 'group')
-  counter.setAttribute('aria-label', `「${detail.name}」 デッキに ${count} 枚`)
-  const minus = button('1 枚抜く', () => handlers.onRemove(key))
-  minus.toggleAttribute('disabled', count === 0)
-  minus.dataset[KEEP_FOCUS] = 'シート-抜く'
-  // 抜ききると押せなくなる。押せない要素には手を置けないので、「1 枚入れる」へ移す。
-  minus.dataset[KEEP_FOCUS_INSTEAD] = 'シート-入れる'
-  const badge = element('span', `counter__count${count > 0 ? ' counter__count--入っている' : ''}`, `×${count}`)
-  badge.setAttribute('aria-hidden', 'true')
-  const plus = button('1 枚入れる', () => handlers.onAdd(key), true)
-  plus.dataset[KEEP_FOCUS] = 'シート-入れる'
-  counter.append(minus, badge, plus)
-
-  sheet.append(body, counter, phoneCloseElement('閉じる', 'カードのシートを閉じる', close))
-
-  return [phoneBackdropElement(close), sheet]
-}
-
-/**
- * デッキを組むところ（#193、ADR-0028）。上に帯、下に 3 列（絞り込みとカードの詳細／カード一覧／
- * デッキ）を並べ、画面の高さに収める。
- *
- * 不備があっても保存できる（ADR-0021）。確かめた結果は読むためのもので、保存を止めない。
- *
- * 打ち込む欄には `KEEP_FOCUS` を付ける。描き直した後に、打っていた人の手を戻すのは `index.ts` である。
- */
-export function deckEditorElement(view: DeckEditorView, handlers: DeckEditorHandlers): HTMLElement {
-  const phone = view.phone
-  // スマートフォンでは、「カードを探す」「デッキ」のタブで 2 つの見え方を切り替える（CSS が class で出し分ける）。
-  const node = element('div', phone === undefined ? 'deckbuild' : `deckbuild deckbuild--tab-${phone.state.builderTab}`)
-  node.append(editorTopbarElement(view, handlers))
-  if (phone !== undefined) {
-    node.append(
-      phoneTabsElement<BuilderTab>(
-        BUILDER_TABS,
-        'deckbuild__tabs',
-        [
-          { value: '探す', label: 'カードを探す', panels: 2 },
-          { value: 'デッキ', label: `デッキ（${view.count} 枚）`, panels: 1 },
-        ],
-        phone.state.builderTab,
-        // 押した時点のページの見え方を渡す。スクロールの置き直しは、描き直したあとに `index.ts` が行う。
-        (tab) => phone.send({ kind: 'デッキ構築のタブ', tab, sight: builderSight() }),
-      ),
-    )
-  }
-
-  const columns = element('div', 'columns')
-
-  // 左列：絞り込み（上）とカードの詳細（下）。スマートフォンでは、絞り込みは畳んでおき、カードの詳細は
-  // 出さない（カードを押すと、シートで出る）。
-  const left = element('div', 'column column--left')
-  if (phone !== undefined) {
-    left.append(
-      phoneToggleElement(
-        isFiltering(view.filter) ? '絞り込み（絞り込み中）' : '絞り込み',
-        phone.state.builderFilter,
-        '構築の絞り込み',
-        'phone-filter-toggle',
-        () => phone.send({ kind: '構築の絞り込みを開閉' }),
-      ),
-    )
-  }
-  if (phone === undefined || phone.state.builderFilter) left.append(filterPanelElement(view, handlers))
-  const detailPanel =
-    phone === undefined
-      ? poolDetailPanelElement(view.pinned === undefined ? undefined : view.detail(view.pinned), view, handlers)
-      : undefined
-  if (detailPanel !== undefined) left.append(detailPanel)
-
-  // カーソルを合わせている間は仮に出し、離れたらクリックで決めたものに戻す。描き直さない——
-  // 一覧を丸ごと作り直すほどのことではない。
-  const detailBody = detailPanel?.querySelector<HTMLElement>('.detail') ?? null
-  const showPinned = (): void => {
-    if (detailBody !== null) fillPoolDetail(detailBody, view.pinned === undefined ? undefined : view.detail(view.pinned))
-  }
-  const hover = (key: string): void => {
-    if (detailBody !== null) fillPoolDetail(detailBody, view.detail(key))
-  }
-
-  // 中央列：カード一覧。
-  const center = element('div', 'column column--center')
-  const tools = element('div', 'panel__aside panel__aside--tools')
-  const count = element('span', '')
-  count.append(element('strong', '', String(view.pool.length)), ` / ${view.poolTotal} 種`)
-  tools.append(count, viewSwitchElement(view.poolView, handlers.onPoolView))
-  const poolPanel = sectionPanel('', 'カード一覧', tools)
-  const poolList = poolListElement(view, handlers, hover)
-  poolList.addEventListener('mouseleave', showPinned)
-  poolPanel.append(poolList)
-  center.append(poolPanel)
-
-  // 右列：デッキ。
-  const right = element('div', 'column column--right')
-  const deckAside = element('span', 'panel__aside')
-  deckAside.append(element('strong', '', String(view.count)), ' 枚')
-  const deckPanel = sectionPanel('panel--deck', 'デッキ', deckAside)
-  const breakdown = element('div', 'breakdown')
-  breakdown.append(levelBreakdownElement(view.levelBars), typeCountsElement(view.typeCounts, view.starTotal))
-  deckPanel.append(breakdown)
-  deckPanel.append(checkElement(view.check))
-  if (view.refusal !== undefined) deckPanel.append(element('p', 'refusal', `行えませんでした: ${view.refusal}`))
-
-  const deckListHead = element('div', 'decklist__head')
-  deckListHead.append(element('span', '', 'カード'), element('span', '', '枚数'))
-  deckPanel.append(deckListHead)
-  const deckList = element('div', 'decklist rows')
-  deckList.dataset[KEEP_SCROLL] = 'デッキ'
-  if (view.deck.length === 0) deckList.append(element('p', 'pool__none', 'まだカードが入っていません'))
-  let unusableOrdinal = 0
-  for (const row of view.deck) {
-    if (row.kind === '使える') {
-      deckList.append(poolCardRowElement(row, row.key === view.pinned, handlers, hover, false, view.phone))
-    } else {
-      unusableOrdinal += 1
-      deckList.append(unusableCardRowElement(row.key, row.count, unusableOrdinal, handlers))
-    }
-  }
-  deckList.addEventListener('mouseleave', showPinned)
-  deckPanel.append(deckList)
-
-  const savebar = element('div', phone === undefined ? 'savebar' : 'phonebar')
-  // 一度も保存していない新しいデッキは、触っていなくても「保存しました」とは言えない。
-  const saveState = view.unsaved ? '保存していない変更があります' : view.saved ? '保存しました' : ''
-  const save = button('保存する', handlers.onSave, true)
-  save.toggleAttribute('disabled', !view.savable)
-  if (phone === undefined) {
-    savebar.append(element('span', `savebar__state${view.unsaved ? ' savebar__state--未保存' : ''}`, saveState), save)
-    deckPanel.append(savebar)
-  } else {
-    // スマートフォンでは、枚数と保存を画面の下の帯に出し、どちらのタブでも見えるようにする（ADR-0034）。
-    // デッキの枚数は形式で決まった枚数が無いので、いまの枚数だけを出す。
-    const total = element('span', 'phonebar__count')
-    total.append(element('strong', '', String(view.count)), ' 枚')
-    // 規定を満たしていないことは「デッキ」のタブの中にしか出ないので、「カードを探す」のタブでも気づけるよう、
-    // 満たしていないときだけ印を出す。帯を高くしないよう、保存の状態の文の場所に、その文の代わりに出す。
-    // 確かめている間・満たしているときは出さず、保存の状態の文を出す。
-    const notice = checkNoticeElement(view.check, phone)
-    const state = element('span', `savebar__state${view.unsaved ? ' savebar__state--未保存' : ''}`, saveState)
-    savebar.append(total, notice ?? state, save)
-  }
-  right.append(deckPanel)
-
-  // 「カードを探す」のタブが出すのは左と真ん中の列、「デッキ」のタブが出すのは右の列。
-  if (phone !== undefined) {
-    phoneTabpanel(left, BUILDER_TABS, '探す', 0)
-    phoneTabpanel(center, BUILDER_TABS, '探す', 1)
-    phoneTabpanel(right, BUILDER_TABS, 'デッキ', 0)
-  }
-
-  columns.append(left, center, right)
-  node.append(columns)
-  if (phone !== undefined) node.append(savebar)
-
-  if (phone !== undefined && phone.state.sheetCard !== undefined) {
-    const sheet = cardSheetElements(view, handlers, phone, phone.state.sheetCard)
-    if (sheet !== undefined) node.append(...sheet)
-  }
-
-  if (view.modal === '解説') node.append(descriptionModalElement(view, handlers))
-
-  return node
-}
-
 /** 公開の段階を選ぶところ（ADR-0022）。選べるのは 2 つだけなので、`select` ではなくボタンで選ばせる。 */
 function visibilityPicker(chosen: ShareVisibility, onVisibility: (visibility: ShareVisibility) => void): HTMLElement {
   const node = element('div', 'share__visibility')
   node.append(element('span', 'share__visibility-label', '公開の段階'))
   const options: readonly ShareVisibility[] = ['リンクを知っている人だけ', '一覧に載せる']
-  for (const option of options) node.append(chip([option], option === chosen, () => onVisibility(option)))
+  for (const option of options) node.append(chip(option, option === chosen, () => onVisibility(option)))
 
   return node
 }
@@ -3983,7 +2838,7 @@ export function recipeListElement(rows: readonly RecipeSummaryRow[], order: Reci
 
   const orderRow = element('div', 'share__order')
   const orders: readonly RecipeListOrder[] = ['新着', 'コピー数']
-  for (const option of orders) orderRow.append(chip([option], option === order, () => handlers.onOrder(option)))
+  for (const option of orders) orderRow.append(chip(option, option === order, () => handlers.onOrder(option)))
   node.append(orderRow)
 
   if (rows.length === 0) node.append(element('p', 'decks__none', 'まだ一覧に載っているレシピがありません'))
@@ -4880,20 +3735,14 @@ function detailPanelElement(): HTMLElement {
   return node
 }
 
+/** フレーバーの文（`Flavor`）の橋渡し（ADR-0078）。 */
 function flavorElement(flavor: string, colors: readonly Color[], type: WireCardFace['type']): HTMLElement {
-  return element('p', `card-art-caption card--色-${primaryColorOf(colors)}${type === 'ユニット' ? ' card-art-caption--unit' : ''}`, '【' + flavor + '】')
+  return renderDetachedElement(h(Flavor, { flavor, colors, type }))
 }
 
-/**
- * 運用の注記の枠（ADR-0043）。見出しと、注記の行。印刷されたテキストではないので、面の外に、
- * 面とは違う色の枠で出す。対戦画面とデッキを組む画面で同じ作りにする。
- */
+/** 運用の注記の枠（`OperationalNote`）の橋渡し。 */
 function operationalNoteElement(lines: readonly string[]): HTMLElement {
-  const box = element('div', 'detail__operational')
-  box.append(element('p', 'detail__operational-title', '注記'))
-  for (const line of lines) box.append(element('p', '', line))
-
-  return box
+  return renderDetachedElement(h(OperationalNote, { lines }))
 }
 
 /**
