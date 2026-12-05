@@ -85,8 +85,8 @@ export type BuilderWaiting =
 /**
  * 押す前に尋ねていること。戻せないことだけを尋ねる。
  *
- * 画面の中に出す（`render.ts` の `confirmElement`）。ブラウザの確認ダイアログは使わない。画面は丸ごと
- * 描き直されるので、尋ねていることは状態として持つ。
+ * 画面の中に表示する（`building-dialogs.tsx` の `ConfirmDialog`）。ブラウザの確認ダイアログは使わない。
+ * 描き直しをまたいで覚えておけるように、尋ねていることは状態として持つ。
  */
 export type BuilderConfirm =
   /** 自分のデッキを消す。消したデッキは戻らない。 */
